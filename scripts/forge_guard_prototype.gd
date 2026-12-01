@@ -8,6 +8,7 @@ var hit_this_charge := false
 var lane_left := 490.0
 var lane_right := 630.0
 const CHARGE_SPEED := 300.0
+const CHARGE_CONTACT_REACH := Vector2(40.0, 44.0)
 const WINDUP_DURATION := 0.8
 const CHARGE_DURATION := 0.4
 const RECOVERY_DURATION := 1.1
@@ -15,8 +16,8 @@ const RECOVERY_DURATION := 1.1
 func get_charge_warning_rect() -> Rect2:
 	var endpoint := clampf(position.x + charge_facing * CHARGE_SPEED * CHARGE_DURATION, lane_left, lane_right)
 	# Include the contact reach beyond the body's travel, in local draw coordinates.
-	var start := minf(position.x, endpoint) - position.x - 40.0
-	return Rect2(start, -22, absf(endpoint - position.x) + 80, 44)
+	var start := minf(position.x, endpoint) - position.x - CHARGE_CONTACT_REACH.x
+	return Rect2(start, -CHARGE_CONTACT_REACH.y, absf(endpoint - position.x) + CHARGE_CONTACT_REACH.x * 2, CHARGE_CONTACT_REACH.y * 2)
 
 func _physics_process(delta: float) -> void:
 	if _is_defeated:
@@ -60,7 +61,8 @@ func _physics_process(delta: float) -> void:
 	velocity.x = clampf(velocity.x, (lane_left - position.x) / maxf(delta, 0.001), (lane_right - position.x) / maxf(delta, 0.001))
 	move_and_slide()
 	if charge_state == ChargeState.CHARGE and not hit_this_charge and is_instance_valid(_target):
-		if absf(_target.position.x - position.x) < 40 and absf(_target.position.y - position.y) < 44:
+		var offset := (_target.position - position).abs()
+		if offset.x < CHARGE_CONTACT_REACH.x and offset.y < CHARGE_CONTACT_REACH.y:
 			hit_this_charge = true
 			_target.receive_enemy_attack(position, _get_scaled_damage(16), &"forge_guard_charge")
 	queue_redraw()
@@ -85,24 +87,12 @@ func _visual_state() -> Dictionary:
 	return _action_visual(0, MOTION.Clip.IDLE, 0.0, _art_facing())
 
 func _draw() -> void:
-	var color := Color("#94664f")
-	if charge_state == ChargeState.WINDUP:
-		color = Color("#ffd16b")
-	elif charge_state == ChargeState.RECOVER:
-		color = Color("#8ddbcc")
-	if _hurt_remaining > 0:
-		color = Color.WHITE
-	if _is_defeated:
-		color.a = clampf(_death_remaining / DEATH_ANIMATION_DURATION, 0, 1)
+	if charge_state == ChargeState.WINDUP and not _is_defeated:
+		_draw_charge_warning(get_charge_warning_rect(), charge_facing, 1.0 - state_time / WINDUP_DURATION)
 	_draw_actor(1)
 	_draw_forge_health()
-	if charge_state == ChargeState.WINDUP and not _is_defeated:
-		var warning := get_charge_warning_rect()
-		draw_rect(warning, Color(1.0, 0.75, 0.25, 0.13))
-		draw_line(Vector2(warning.position.x, 22), Vector2(warning.end.x, 22), Color("#ffd16b"), 3)
-		var tip := Vector2(warning.end.x if charge_facing > 0 else warning.position.x, 22)
-		draw_line(tip, tip + Vector2(-charge_facing * 10, -10), Color("#ffd16b"), 3)
 	if charge_state == ChargeState.RECOVER and not _is_defeated:
+		var color := Color.WHITE if _hurt_remaining > 0 else Color("#8ddbcc")
 		draw_string(ThemeDB.fallback_font, Vector2(-30, -75), "反击窗口", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
 
 func get_impact_height() -> float:

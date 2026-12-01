@@ -5,7 +5,7 @@ const BASE := preload("res://scripts/chapter2_slice_catalog.gd")
 static func rooms() -> Array[Dictionary]:
 	var result := BASE.rooms()
 	result.append_array([
-		_room(26, "守桥者", &"bridge", &"clear", &"gold", [_guard(740)], "守卫锁定冲撞方向后不再追踪；冲撞结束是反击窗口。"),
+		_room(26, "守桥者", &"bridge", &"clear", &"gold", [_guard(740)], "守卫抬盾即锁定冲撞方向 · 跳过冲撞，等守卫停下再反击"),
 		_room(27, "错层铸桥", &"bridge", &"clear", &"gold", [_guard(650), _caster(970, 490)], "上层可绕行接近投掷者 · 地面躲开守卫冲撞再反击"),
 		_room(28, "铸火代价", &"court", &"event", &"toll", [], "出口可用 20 生命换取稀有强化 · 也可免费离开"),
 		_room(29, "链架侧道", &"chain", &"clear", &"gold", [_basic(760), _basic(1040)], "高台宝箱可额外领取金币 · 清敌后右侧出口开放"),

@@ -7,6 +7,30 @@ const FORWARD_STRIKE_BOOTS := {
 	&"star_greatsword": Vector2(62.0, 213.0),
 }
 
+# Follow-through bears weight on the forward boot, even after the strike moves on.
+const FORWARD_FOLLOW_BOOTS := {
+	&"twin_blades": Vector2(61.5, 162.0),
+	&"star_greatsword": Vector2(8.0, 120.0),
+}
+
+const DASH_LAUNCH_BOOTS := {
+	&"moon_sword": Vector2(-98.0, 195.0),
+	&"twin_blades": Vector2(-94.5, 127.0),
+	&"star_greatsword": Vector2(-103.5, 189.0),
+}
+
+const DASH_EXTEND_BOOTS := {
+	&"moon_sword": Vector2(83.0, 194.0),
+	&"twin_blades": Vector2(77.5, 159.0),
+	&"star_greatsword": Vector2(76.5, 209.0),
+}
+
+const LANDING_BOOTS := {
+	&"moon_sword": Vector2(75.5, 194.0),
+	&"twin_blades": Vector2(78.5, 162.0),
+	&"star_greatsword": Vector2(84.0, 215.0),
+}
+
 # Measured from existing art by tools/measure_player_pose_anchors.py.
 const HEADS := {
 	"res://assets/characters/frames_polished/hero_idle.png": Vector2(14.0, -83.0),

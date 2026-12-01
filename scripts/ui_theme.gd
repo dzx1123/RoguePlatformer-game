@@ -61,7 +61,11 @@ static func draw_reward_emblem(canvas: CanvasItem, accent: Color, identity: Stri
 	for angle in [0.0, PI * 0.5, PI, PI * 1.5]:
 		var point: Vector2 = center + Vector2.from_angle(angle) * 38
 		canvas.draw_colored_polygon(PackedVector2Array([point + Vector2(0, -2), point + Vector2(2, 0), point + Vector2(0, 2), point + Vector2(-2, 0)]), accent)
-	if identity.contains("vitality") or identity.contains("wind") or identity.contains("rest"):
+	if identity == "leave":
+		canvas.draw_polyline(PackedVector2Array([center + Vector2(5, -20), center + Vector2(-17, -20), center + Vector2(-17, 20), center + Vector2(5, 20)]), accent, 3, true)
+		canvas.draw_line(center + Vector2(-6, 0), center + Vector2(20, 0), accent, 3, true)
+		canvas.draw_polyline(PackedVector2Array([center + Vector2(11, -9), center + Vector2(20, 0), center + Vector2(11, 9)]), accent, 3, true)
+	elif identity.contains("vitality") or identity.contains("wind") or identity.contains("rest"):
 		var heart := PackedVector2Array([Vector2(-21, -8), Vector2(-17, -17), Vector2(-7, -18), Vector2(0, -11), Vector2(7, -18), Vector2(17, -17), Vector2(21, -8), Vector2(17, 3), Vector2(0, 20), Vector2(-17, 3)])
 		for index in range(heart.size()):
 			heart[index] += center

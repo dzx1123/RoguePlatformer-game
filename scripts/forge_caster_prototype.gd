@@ -133,6 +133,23 @@ func _draw_forge_health() -> void:
 	bar.size.x *= get_health_fraction()
 	draw_rect(bar, Color("#f5b562"))
 
+func _draw_charge_warning(bounds: Rect2, facing: float, progress: float) -> void:
+	# The contact check measures player origins. Clip the part below the floor
+	# so the warning ends at the actor's feet even on an elevated platform.
+	var area := bounds
+	area.end.y = minf(area.end.y, 24.0)
+	var color := Color("#ffda8b")
+	draw_rect(area, Color(color, 0.14))
+	draw_rect(area, Color("#301e1b"), false, 4.0)
+	draw_rect(area, Color(color, 0.85), false, 1.5)
+	var y := area.end.y - 7.0
+	var start_x := area.position.x + 5.0 if facing > 0.0 else area.end.x - 5.0
+	var end_x := area.end.x - 5.0 if facing > 0.0 else area.position.x + 5.0
+	var tip := Vector2(end_x, y)
+	draw_line(Vector2(start_x, y), Vector2(lerpf(start_x, end_x, clampf(progress, 0.0, 1.0)), y), color, 3.0)
+	var shoulder := tip - Vector2(facing * 9.0, 0)
+	draw_polyline(PackedVector2Array([shoulder + Vector2(0, -5), tip, shoulder + Vector2(0, 5)]), color, 2.0, true)
+
 func get_health_fraction() -> float:
 	return clampf(float(_current_health) / maxf(_max_health, 1), 0, 1)
 

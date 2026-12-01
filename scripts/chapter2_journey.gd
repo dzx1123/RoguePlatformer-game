@@ -1,7 +1,6 @@
 extends "res://scripts/chapter2_full_slice.gd"
 
 const CHECKPOINT := preload("res://scripts/chapter2_continue_store.gd")
-const ROUTE_HINT_FIRST_ROOM := 27
 const ROUTE_HINT_DURATION := 7.0
 const REWARD_PORTAL_CONTEXT := {
 	&"ritual": ["选择冷却仪式", "仪式"],
@@ -115,9 +114,12 @@ func _event_reward_cards(kind: StringName) -> Array[Dictionary]:
 	var missing_health: int = player.get_max_health() - player.get_current_health()
 	match kind:
 		&"ritual":
+			var rest_card := {"id": "rest", "name": "恢复生命", "description": "当前可恢复 %d 生命" % mini(25, missing_health)}
+			if missing_health == 0:
+				rest_card = {"id": "leave", "name": "保留炉口", "description": "生命已满，直接前往下一房\n保留第 25 房的环境热区"}
 			return [
 				{"id": "moon_cooling", "name": "冷却炉口", "description": "关闭第 25 房的环境热区", "cost_text": "熔火弹仍会造成伤害"},
-				{"id": "rest", "name": "恢复生命", "description": "当前可恢复 %d 生命" % mini(25, missing_health)},
+				rest_card,
 			]
 		&"supply":
 			var current_health: int = player.get_current_health()
@@ -696,7 +698,7 @@ func _queue_route_hint() -> void:
 		return
 	var room := rooms[room_index]
 	var room_number: int = room.number
-	var message := String(room.hint).replace(" · ", "\n") if room_number >= ROUTE_HINT_FIRST_ROOM else ""
+	var message := String(room.hint).replace(" · ", "\n")
 	if room_number == 37:
 		match int(branch_choices.get(room_number, -1)):
 			0:

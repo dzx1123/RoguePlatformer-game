@@ -20,6 +20,7 @@ const RIGHT := 1100.0
 const CHARGE_SPEED := 420.0
 const CHARGE_DURATION := 0.65
 const CHARGE_CONTACT_REACH := 58.0
+const CHARGE_CONTACT_HEIGHT := 52.0
 const HAMMER_WINDUP := 0.9
 const HAMMER_IMPACT := 0.15
 const BARRAGE_DURATION := 2.2
@@ -33,7 +34,7 @@ func get_charge_warning_rect() -> Rect2:
 	var endpoint := clampf(position.x + locked_facing * CHARGE_SPEED * CHARGE_DURATION, LEFT, RIGHT)
 	var left := minf(position.x, endpoint) - position.x - CHARGE_CONTACT_REACH
 	# Same player-origin envelope as the real charge contact check, including height.
-	return Rect2(left, -52, absf(endpoint - position.x) + CHARGE_CONTACT_REACH * 2, 104)
+	return Rect2(left, -CHARGE_CONTACT_HEIGHT, absf(endpoint - position.x) + CHARGE_CONTACT_REACH * 2, CHARGE_CONTACT_HEIGHT * 2)
 
 func _ready() -> void:
 	super._ready()
@@ -131,7 +132,7 @@ func _physics_process(delta: float) -> void:
 				_recover()
 	velocity.x = clampf(velocity.x, (LEFT - position.x) / maxf(delta, 0.001), (RIGHT - position.x) / maxf(delta, 0.001))
 	move_and_slide()
-	if state == State.CHARGE and not hit_spent and absf(_target.position.x - position.x) < CHARGE_CONTACT_REACH and absf(_target.position.y - position.y) < 52:
+	if state == State.CHARGE and not hit_spent and absf(_target.position.x - position.x) < CHARGE_CONTACT_REACH and absf(_target.position.y - position.y) < CHARGE_CONTACT_HEIGHT:
 		hit_spent = true
 		_target.receive_enemy_attack(position, _get_scaled_damage(18), &"forge_boss_charge")
 	queue_redraw()
@@ -191,42 +192,47 @@ func _visual_state() -> Dictionary:
 	return _action_visual(0, MOTION.Clip.IDLE, 0.0, locked_facing)
 
 func _draw() -> void:
-	var tint := Color("#a67a65")
-	if state == State.RECOVER:
-		tint = Color("#83d9d3")
-	elif state in [State.HAMMER_WARNING, State.CHARGE_WARNING, State.SHIFT]:
-		tint = Color("#ffcb76")
-	if _hurt_remaining > 0:
-		tint = Color.WHITE
-	if _is_defeated:
-		tint.a = clampf(_death_remaining / DEATH_ANIMATION_DURATION, 0, 1)
+	if not _is_defeated:
+		if state == State.CHARGE_WARNING:
+			_draw_charge_warning(get_charge_warning_rect(), locked_facing, 1.0 - remaining / CHARGE_WINDUP)
+		elif state in [State.HAMMER_WARNING, State.HAMMER_HIT]:
+			_draw_hammer_area()
 	_draw_actor(3)
 	_draw_forge_health()
 	if _is_defeated:
 		return
-	if state in [State.HAMMER_WARNING, State.HAMMER_HIT]:
-		var area := Rect2(hammer_rect.position - position, hammer_rect.size)
-		draw_rect(area, Color(1, 0.5, 0.2, 0.23))
-		draw_rect(area, Color("#ffd085"), false, 3)
-		if state == State.HAMMER_WARNING:
-			for x in range(0, 160, 20):
-				draw_line(area.position + Vector2(x, 75), area.position + Vector2(x + 16, 0), Color("#ffd085"), 2)
-		else:
-			var flash := Color(1.0, 0.56, 0.27, remaining / HAMMER_IMPACT)
-			draw_line(Vector2(area.position.x, area.end.y - 2.0), area.end - Vector2(0.0, 2.0), flash, 5)
 	if state == State.SHIFT:
 		var progress := 1.0 - remaining / OVERLOAD_DURATION
 		var core := Vector2(locked_facing * 12, -66)
 		var band := Color(1.0, 0.62, 0.28, sin(progress * PI) * 0.85)
 		draw_arc(core, 20.0 + 22.0 * progress, 0.0, TAU, 24, band, 2.0, true)
-	if state == State.CHARGE_WARNING:
-		var warning := get_charge_warning_rect()
-		draw_rect(warning, Color(1, 0.65, 0.25, 0.10))
-		draw_line(Vector2(warning.position.x, 22), Vector2(warning.end.x, 22), Color("#ffd085"), 4)
-		var tip := Vector2(warning.end.x if locked_facing > 0 else warning.position.x, 22)
-		draw_line(tip, tip + Vector2(-locked_facing * 18, -18), Color("#ffd085"), 4)
 	if state in [State.SHIFT, State.RECOVER]:
+		var tint := Color("#ffcb76") if state == State.SHIFT else Color("#83d9d3")
+		if _hurt_remaining > 0:
+			tint = Color.WHITE
 		draw_string(ThemeDB.fallback_font, Vector2(-60, -112), "核心过载 · 换位" if state == State.SHIFT else "反击窗口", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, tint)
+
+func _draw_hammer_area() -> void:
+	var area := Rect2(hammer_rect.position - position, hammer_rect.size)
+	var color := Color("#ffd085")
+	var inner := area.grow(-4.0)
+	if state == State.HAMMER_WARNING:
+		draw_rect(area, Color(color, 0.15))
+		draw_rect(area, Color("#301e1b"), false, 4.0)
+		draw_rect(area, color, false, 1.5)
+		for x in range(int(inner.position.x), int(inner.end.x - 16.0), 20):
+			draw_line(Vector2(x, inner.end.y), Vector2(x + 16.0, inner.position.y), Color(color, 0.46), 1.5)
+		var center := Vector2(inner.get_center().x, inner.end.y - 3.0)
+		var half_width := inner.size.x * 0.5 * clampf(1.0 - remaining / HAMMER_WINDUP, 0.0, 1.0)
+		draw_line(center - Vector2(half_width, 0), center + Vector2(half_width, 0), color, 3.0)
+	else:
+		var opacity := clampf(remaining / HAMMER_IMPACT, 0.0, 1.0)
+		var impact := Color("#ff8755")
+		draw_rect(area, Color(impact, 0.28 * opacity))
+		draw_rect(area, Color(impact, opacity), false, 2.0)
+		var center := Vector2(inner.get_center().x, inner.end.y - 2.0)
+		var half_width := inner.size.x * 0.5 * lerpf(0.25, 1.0, 1.0 - opacity)
+		draw_line(center - Vector2(half_width, 0), center + Vector2(half_width, 0), Color(color, opacity), 4.0)
 
 func get_impact_height() -> float:
 	return 140.0

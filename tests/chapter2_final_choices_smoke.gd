@@ -32,6 +32,25 @@ func tap(event: InputEvent) -> void:
 	Input.parse_input_event(event)
 	await process_frame
 
+func verify_early_hints(scene: Node) -> bool:
+	var topics := ["本房不伤人", "排热会伤人", "熔火弹锁定落点", "出口选择回血", "左侧台阶", "停下再反击"]
+	var hint: Label = scene.route_hint_label
+	var font := hint.get_theme_font("font")
+	var large_font_size := MoonUI.CAPTION + 2
+	scene._update_route_hint(0.0)
+	for index in topics.size():
+		if index > 0:
+			scene._load_layout(index)
+		if not check(hint.is_visible_in_tree() and hint.text.contains(topics[index]), "Room %d must show its introductory hint" % (21 + index)):
+			return false
+		var lines := hint.text.split("\n")
+		if not check(lines.size() == 2, "Room %d must show two short hint lines" % (21 + index)):
+			return false
+		for line in lines:
+			if not check(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, large_font_size).x <= hint.size.x, "Room %d hint must fit with large text enabled" % (21 + index)):
+				return false
+	return true
+
 func verify_full_health_supply(scene: Node) -> bool:
 	for capped in [false, true]:
 		scene._load_layout(18)
@@ -84,7 +103,7 @@ func run_test():
 	scene.persistence_enabled = false
 	root.add_child(scene)
 	scene.tutorial_enabled = true
-	if not check(not scene.route_hint_panel.visible, "The early rooms should not add a second guidance panel"):
+	if not verify_early_hints(scene):
 		return
 	for branch in [0, 1]:
 		scene.branch_choices.clear()

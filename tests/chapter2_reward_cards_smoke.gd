@@ -19,6 +19,7 @@ func run_test():
 	assert(right.get_node("CardDescription").text == "当前可恢复 10 生命")
 	right.pressed.emit()
 	assert(scene.room_index == 4 and scene.player.get_current_health() == 100)
+	await verify_full_health_ritual(scene)
 	for weapon in WeaponCatalog.all_weapon_ids():
 		scene._load_layout(4)
 		scene.claimed.erase(scene.rooms[4].id)
@@ -51,3 +52,26 @@ func run_test():
 	await process_frame
 	print("chapter2_reward_cards_smoke: PASS")
 	quit()
+
+
+func verify_full_health_ritual(scene: Node) -> void:
+	var keyboard := InputEventKey.new()
+	keyboard.keycode = KEY_2
+	var controller := InputEventJoypadButton.new()
+	controller.button_index = JOY_BUTTON_Y
+	for shortcut: InputEvent in [keyboard, controller]:
+		scene._load_layout(3)
+		scene.claimed.erase(&"forge_24")
+		scene._open_choice(&"ritual")
+		var right: Button = scene.reward_view._upgrade_buttons[1]
+		assert(not right.disabled and right.get_node("CardTitle").text == "保留炉口")
+		assert(scene.reward_cards[1].id == "leave")
+		assert(right.get_node("CardDescription").text.contains("保留第 25 房的环境热区"))
+		shortcut.set("pressed", true)
+		Input.parse_input_event(shortcut)
+		await process_frame
+		shortcut.set("pressed", false)
+		Input.parse_input_event(shortcut)
+		await process_frame
+		assert(scene.room_index == 4 and scene.claimed.has(&"forge_24") and not scene.ritual_open)
+		assert(scene.player.get_current_health() == scene.player.get_max_health() and not scene.heat_disabled)

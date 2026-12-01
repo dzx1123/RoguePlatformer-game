@@ -21,11 +21,11 @@ const LAYOUTS := {
 
 static func rooms() -> Array[Dictionary]:
 	return [
-		{"id": &"forge_21", "chapter": 2, "number": 21, "title": "铸庭入口", "layout": &"entry", "goal": &"reach", "enemies": [], "heat": [Rect2(590, 580, 120, 40)], "heat_damage": false, "reward": &"none", "hint": "沿阶梯练习换层，或走下层前往出口；斜纹为排热预警，本房演示不伤人。"},
-		{"id": &"forge_22", "chapter": 2, "number": 22, "title": "排热走廊", "layout": &"practice", "goal": &"clear", "enemies": [_enemy(&"basic", Vector2(830, 590), 750, 970), _enemy(&"basic", Vector2(1040, 590), 930, 1110)], "heat": [Rect2(340, 580, 120, 40)], "heat_damage": true, "reward": &"gold", "hint": "下层观察排热周期；也可跳上三段石台绕过热区，再落地接敌。"},
-		{"id": &"forge_23", "chapter": 2, "number": 23, "title": "第一炉火", "layout": &"hall", "goal": &"clear", "enemies": [_enemy(&"ember_caster", Vector2(950, 492))], "heat": [], "heat_damage": false, "reward": &"gold", "hint": "熔火弹锁定落点后不再追踪；走开或换层即可躲避。"},
-		{"id": &"forge_24", "chapter": 2, "number": 24, "title": "冷却仪式", "layout": &"court", "goal": &"event", "enemies": [], "heat": [], "heat_damage": false, "reward": &"ritual", "hint": "恢复生命或关闭下一房环境热区；冷却不会阻止敌人的熔火弹。"},
-		{"id": &"forge_25", "chapter": 2, "number": 25, "title": "炉口试炼", "layout": &"trial_gate", "goal": &"clear", "enemies": [_enemy(&"ember_caster", Vector2(950, 482)), _enemy(&"basic", Vector2(645, 590), 560, 745), _enemy(&"basic", Vector2(1040, 590), 950, 1110)], "heat": [Rect2(380, 580, 108, 40), Rect2(782, 580, 108, 40)], "heat_damage": true, "reward": &"upgrade", "hint": "左侧阶梯通向高架，可先处理投掷者；下层等炉口冷却，从两处安全地面逐个接战。"},
+		{"id": &"forge_21", "chapter": 2, "number": 21, "title": "铸庭入口", "layout": &"entry", "goal": &"reach", "enemies": [], "heat": [Rect2(590, 580, 120, 40)], "heat_damage": false, "reward": &"none", "hint": "沿台阶练习换层，出口在右侧 · 地面斜纹预告排热，本房不伤人"},
+		{"id": &"forge_22", "chapter": 2, "number": 22, "title": "排热走廊", "layout": &"practice", "goal": &"clear", "enemies": [_enemy(&"basic", Vector2(830, 590), 750, 970), _enemy(&"basic", Vector2(1040, 590), 930, 1110)], "heat": [Rect2(340, 580, 120, 40)], "heat_damage": true, "reward": &"gold", "hint": "本房排热会伤人，等炉口冷却 · 也可上石台绕过热区"},
+		{"id": &"forge_23", "chapter": 2, "number": 23, "title": "第一炉火", "layout": &"hall", "goal": &"clear", "enemies": [_enemy(&"ember_caster", Vector2(950, 492))], "heat": [], "heat_damage": false, "reward": &"gold", "hint": "熔火弹锁定落点后不再追踪 · 走出预警圈或跳上石台"},
+		{"id": &"forge_24", "chapter": 2, "number": 24, "title": "冷却仪式", "layout": &"court", "goal": &"event", "enemies": [], "heat": [], "heat_damage": false, "reward": &"ritual", "hint": "在出口选择回血或冷却下一房炉口 · 冷却后仍需躲避熔火弹"},
+		{"id": &"forge_25", "chapter": 2, "number": 25, "title": "炉口试炼", "layout": &"trial_gate", "goal": &"clear", "enemies": [_enemy(&"ember_caster", Vector2(950, 482)), _enemy(&"basic", Vector2(645, 590), 560, 745), _enemy(&"basic", Vector2(1040, 590), 950, 1110)], "heat": [Rect2(380, 580, 108, 40), Rect2(782, 580, 108, 40)], "heat_damage": true, "reward": &"upgrade", "hint": "走左侧台阶，先处理投掷者 · 地面等炉口冷却后逐个接敌"},
 	]
 
 static func _enemy(kind: StringName, position: Vector2, left: float = 0, right: float = 0) -> Dictionary:

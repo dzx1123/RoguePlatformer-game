@@ -24,14 +24,19 @@ func run_test() -> void:
 	assert(guard.charge_state == guard.ChargeState.WINDUP)
 	var warning: Rect2 = guard.get_charge_warning_rect()
 	assert(is_equal_approx(warning.end.x, guard.lane_right - guard.position.x + 40), "Warning must cover clamped charge travel plus contact reach")
+	assert(warning.position.y == -44.0 and warning.end.y == 44.0, "Warning must cover the full contact height")
 	target.position.x = 510
 	guard._physics_process(0.10)
 	assert(guard.charge_facing == 1.0, "Warning direction must stay locked")
 	assert(guard.get_charge_warning_rect() == warning)
 	assert(target.hits == 0 and guard.charge_state == guard.ChargeState.WINDUP)
 	guard.state_time = 0
+	target.position = guard.position + Vector2(0, -45)
 	guard._physics_process(0.01)
-	assert(guard.charge_state == guard.ChargeState.CHARGE)
+	assert(guard.charge_state == guard.ChargeState.CHARGE and target.hits == 0)
+	target.position = guard.position + Vector2(12, -30)
+	guard._physics_process(0.01)
+	assert(target.hits == 1, "The upper part of the marked charge must still hit")
 	guard.position.x = guard.lane_right
 	guard._physics_process(0.01)
 	assert(guard.charge_state == guard.ChargeState.RECOVER, "Edge must stop charge")

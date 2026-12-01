@@ -197,9 +197,21 @@ func _run_test() -> void:
 	if int(player.call(&"_resolve_visual_state")) not in [RoguePlayer.VisualState.JUMP_RISE, RoguePlayer.VisualState.JUMP_FALL]:
 		_fail("Air dash release should rejoin the airborne pose")
 		return
+	player.velocity.y = 30.0
+	player.call(&"_reset_sprite_pose")
+	player.call(&"_animate_jump_fall")
+	if hero_sprite.texture != RoguePlayer.HERO_JUMP_FALL:
+		_fail("Air dash release tucked its legs again before touching down")
+		return
 	if absf(float(player.get("_run_cycle"))) > 0.001 or not bool(player.get("_run_has_settled")):
 		_fail("Dash release resumed from an arbitrary running frame")
 		return
+	player.call(&"_reset_sprite_pose")
+	player.call(&"_animate_dash_recovery")
+	if hero_sprite.texture != RoguePlayer.HERO_SPRINT_BRACE:
+		_fail("Dash release did not begin with the bracing pose")
+		return
+	player.set("_dash_exit_blend_remaining", dash_exit_duration * 0.2)
 	player.call(&"_reset_sprite_pose")
 	player.call(&"_animate_dash_recovery")
 	if not hero_sprite.texture.resource_path.ends_with("hero_run_0.png"):

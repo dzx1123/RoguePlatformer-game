@@ -58,7 +58,6 @@ const HERO_SPRINT_PIVOT: Texture2D = preload("res://assets/characters/frames_pol
 const HERO_JUMP_TAKEOFF: Texture2D = preload("res://assets/characters/frames_polished/hero_jump_takeoff.png")
 const HERO_JUMP_RISE: Texture2D = preload("res://assets/characters/frames_polished/hero_jump_rise_v2.png")
 const HERO_JUMP_APEX: Texture2D = preload("res://assets/characters/frames_polished/hero_jump_apex_v2.png")
-const HERO_JUMP_TUCK: Texture2D = preload("res://assets/characters/frames_polished/hero_jump_tuck.png")
 const HERO_JUMP_FALL: Texture2D = preload("res://assets/characters/frames_polished/hero_jump_fall.png")
 const HERO_LAND: Texture2D = preload("res://assets/characters/frames_polished/hero_land.png")
 const HERO_WINDUP: Texture2D = preload("res://assets/characters/frames_polished/hero_windup.png")
@@ -95,6 +94,10 @@ const RUN_PUSH_TIME := 0.055
 const RUN_SETTLE_FRAMES_PER_SECOND := 20.0
 const LANDING_SQUASH_DURATION := 0.20
 const MOVING_LANDING_DURATION := 0.09
+const LANDING_COMPRESSION_FRACTION := 0.58
+const LANDING_RUN_THRESHOLD := 40.0
+const AIR_HEAD_EASING_RATE := 32.0
+const AIR_HEAD_MAX_OFFSET := 14.0
 const TURN_BLEND_DURATION := 0.10
 const ATTACK_HIT_PROGRESS := 0.38
 const ATTACK_FAILSAFE_MARGIN := 0.08
@@ -106,7 +109,8 @@ const SKILL_POSE_ECHO_DURATION := 0.075
 const DEATH_DURATION := 0.85
 const RESPAWN_INVULNERABILITY := 1.0
 const DASH_COOLDOWN := 2.0
-const DASH_EXIT_BLEND_DURATION := 0.065
+const DASH_EXIT_BLEND_DURATION := 0.085
+const BRAKE_POSE_SPEED_RATIO := 0.48
 const DROP_THROUGH_DURATION := 0.20
 const ACTION_BUFFER_DURATION := 0.18
 const JUMP_BUFFER_DURATION := 0.12
@@ -190,6 +194,7 @@ var _dash_remaining: float = 0.0
 var _dash_cooldown_remaining: float = 0.0
 var _dash_echo_remaining: float = 0.0
 var _dash_exit_blend_remaining: float = 0.0
+var _dash_entry_head := Vector2.ZERO
 var _attack_remaining: float = 0.0
 var _attack_cooldown_remaining: float = 0.0
 var _attack_elapsed: float = 0.0
@@ -235,7 +240,9 @@ var _turn_remaining: float = 0.0
 var _turn_from_facing: float = 1.0
 var _landing_squash_remaining: float = 0.0
 var _landing_recovery_duration: float = LANDING_SQUASH_DURATION
+var _landing_impact := 0.0
 var _airborne_time: float = 0.0
+var _extend_air_legs := false
 var _hurt_remaining: float = 0.0
 var _hurt_invulnerability_remaining: float = 0.0
 var _drop_through_remaining: float = 0.0
@@ -284,6 +291,7 @@ var _pose_transition_duration := 0.075
 var _pose_boundary_remaining := 0.0
 var _pose_transition_origin := Vector2.ZERO
 var _pose_alignment_offset := Vector2.ZERO
+var _air_head_offset := Vector2.ZERO
 var _displayed_weapon_id: StringName = &""
 
 
@@ -385,7 +393,11 @@ func _physics_process(delta: float) -> void:
 			var previous_facing: float = _facing
 			_facing = requested_facing
 			if was_on_floor and not is_equal_approx(previous_facing, _facing):
-				_begin_ground_turn(previous_facing)
+				var displayed_facing := -1.0 if hero_sprite.flip_h else 1.0
+				if displayed_facing == _facing:
+					_clear_turn_transition()
+				else:
+					_begin_ground_turn(displayed_facing)
 
 	if _jump_buffer_remaining > 0.0 and _hurt_remaining <= 0.0:
 		if was_on_floor and _buffered_drop and _can_drop_through_platform():
@@ -437,18 +449,25 @@ func _physics_process(delta: float) -> void:
 			_ground_braking = is_zero_approx(input_direction) or ground_travel_before * input_direction < 0.0
 		velocity.x = move_toward(velocity.x, target_speed, acceleration * delta)
 
+	var fall_speed := velocity.y
 	move_and_slide()
 
 	var now_on_floor: bool = is_on_floor()
 	if now_on_floor:
+		_extend_air_legs = false
 		if not was_on_floor:
-			_landing_recovery_duration = MOVING_LANDING_DURATION if absf(velocity.x) >= 40.0 else LANDING_SQUASH_DURATION
-			_landing_squash_remaining = _landing_recovery_duration
-			_run_cycle = 0.0
+			_begin_landing(fall_speed)
 			if _airborne_time > 0.08:
 				action_started.emit(&"land")
+		elif _landing_squash_remaining > 0.0 and _landing_recovery_duration > MOVING_LANDING_DURATION and absf(velocity.x) >= LANDING_RUN_THRESHOLD:
+			# A run started after impact can leave the standing crouch early.
+			var elapsed := _landing_recovery_duration - _landing_squash_remaining
+			_landing_recovery_duration = _moving_landing_duration()
+			_landing_squash_remaining = maxf(0.0, _landing_recovery_duration - elapsed)
 		_airborne_time = 0.0
 	else:
+		if was_on_floor and velocity.y >= 0.0:
+			_extend_air_legs = true
 		_moving_ground_slash = false
 		_airborne_time += delta
 		_last_footstep_cycle = -1
@@ -473,12 +492,17 @@ func _physics_process(delta: float) -> void:
 		delta * movement_blend_rate
 	)
 
+	var dash_recovering := _is_ground_dash_recovering()
+	var landing_compressed := _is_landing_compressed()
 	if (
 		now_on_floor
 		and speed_ratio > 0.04
 		and _attack_remaining <= 0.0
 		and _skill_remaining <= 0.0
 		and _dash_remaining <= 0.0
+		and not dash_recovering
+		and not landing_compressed
+		and _turn_remaining <= 0.0
 	):
 		var previous_cycle: float = _run_cycle
 		var pixels_per_frame: float = RUN_STRIDE_PIXELS / RUN_FRAME_COUNT
@@ -493,7 +517,15 @@ func _physics_process(delta: float) -> void:
 		_run_is_settling = false
 		_run_has_settled = false
 		_emit_run_footstep(previous_cycle)
-	elif now_on_floor and _movement_blend > 0.03 and not _moving_ground_slash:
+	elif (
+		now_on_floor
+		and _movement_blend > 0.03
+		and _dash_remaining <= 0.0
+		and not dash_recovering
+		and not landing_compressed
+		and _turn_remaining <= 0.0
+		and not _moving_ground_slash
+	):
 		_settle_run_cycle(delta)
 
 	_update_hero_visuals(delta)
@@ -505,6 +537,7 @@ func respawn() -> void:
 	_pose_transition_remaining = 0.0
 	_pose_boundary_remaining = 0.0
 	_pose_alignment_offset = Vector2.ZERO
+	_air_head_offset = Vector2.ZERO
 	if is_instance_valid(_pose_transition):
 		_pose_transition.hide()
 	clear_action_buffer()
@@ -552,7 +585,9 @@ func respawn() -> void:
 	_turn_remaining = 0.0
 	_turn_from_facing = _facing
 	_landing_squash_remaining = 0.0
+	_landing_impact = 0.0
 	_airborne_time = 0.0
+	_extend_air_legs = false
 	_hurt_remaining = 0.0
 	_hurt_invulnerability_remaining = RESPAWN_INVULNERABILITY
 	_drop_through_remaining = 0.0
@@ -977,11 +1012,36 @@ func get_total_run_upgrade_count() -> int:
 func _begin_ground_turn(previous_facing: float) -> void:
 	_turn_from_facing = previous_facing
 	_turn_remaining = TURN_BLEND_DURATION
+	_run_cycle = 0.0 if _weapon_id == WeaponCatalog.SWORD else 6.0
+	_run_is_settling = false
+	_run_has_settled = false
 
 
 func _clear_turn_transition() -> void:
 	_turn_remaining = 0.0
 	_turn_from_facing = _facing
+
+func _begin_landing(fall_speed: float) -> void:
+	_landing_impact = smoothstep(100.0, 600.0, fall_speed)
+	if absf(velocity.x) >= LANDING_RUN_THRESHOLD:
+		_landing_recovery_duration = _moving_landing_duration()
+	else:
+		_landing_recovery_duration = lerpf(0.095, LANDING_SQUASH_DURATION, _landing_impact)
+	_landing_squash_remaining = _landing_recovery_duration
+	_ground_pose_origin_x = global_position.x
+	_run_cycle = 0.0
+	_run_is_settling = false
+	_run_has_settled = true
+	# The contact has its own sound. The next run footstep is the other foot.
+	_last_footstep_cycle = 0
+
+
+func _moving_landing_duration() -> float:
+	return lerpf(0.060, MOVING_LANDING_DURATION, _landing_impact)
+
+
+func _is_landing_compressed() -> bool:
+	return _landing_squash_remaining > _landing_recovery_duration * (1.0 - LANDING_COMPRESSION_FRACTION)
 
 
 func _get_display_facing() -> float:
@@ -1000,6 +1060,7 @@ func _jump() -> void:
 	velocity.y = jump_velocity
 	_landing_squash_remaining = 0.0
 	_airborne_time = 0.0
+	_extend_air_legs = false
 	action_started.emit(&"jump")
 
 
@@ -1036,6 +1097,7 @@ func _start_drop_through() -> void:
 	velocity.y = maxf(100.0, velocity.y)
 	_landing_squash_remaining = 0.0
 	_airborne_time = 0.0
+	_extend_air_legs = true
 
 
 func _start_dash() -> void:
@@ -1046,6 +1108,7 @@ func _start_dash() -> void:
 	if _skill_remaining > 0.0:
 		_finish_skill()
 	_dash_remaining = dash_duration
+	_dash_entry_head = _pose_head_position(hero_sprite)
 	set_collision_mask_value(4, false)
 	_dash_cooldown_remaining = maxf(0.01, dash_cooldown_duration)
 	_dash_echo_remaining = 0.0
@@ -1065,6 +1128,8 @@ func _finish_dash() -> void:
 	# Dash uses the same planted-foot handoff as the other committed actions.
 	# It prevents its travel pose from snapping into a mid-stride run frame.
 	_dash_exit_blend_remaining = DASH_EXIT_BLEND_DURATION
+	if not is_on_floor():
+		_extend_air_legs = true
 	_run_cycle = 0.0
 	_run_settle_target = 0.0
 	_run_is_settling = false
@@ -1335,6 +1400,7 @@ func confirm_attack_connected() -> void:
 	velocity.y = minf(velocity.y, -460.0)
 	_air_jumps_used = 0
 	_airborne_time = 0.0
+	_extend_air_legs = false
 	_landing_squash_remaining = 0.0
 	queue_redraw()
 
@@ -1556,6 +1622,13 @@ func _settle_run_cycle(delta: float) -> void:
 		_run_has_settled = true
 
 
+func _is_ground_dash_recovering() -> bool:
+	return is_on_floor() and (
+		_dash_exit_blend_remaining > 0.0
+		or (_visual_state == VisualState.DASH_RECOVERY and _ground_braking and absf(velocity.x) >= run_speed * BRAKE_POSE_SPEED_RATIO)
+	)
+
+
 func _resolve_visual_state() -> int:
 	if _arrival_remaining > 0.0:
 		return VisualState.IDLE
@@ -1573,10 +1646,10 @@ func _resolve_visual_state() -> int:
 	# Rejoin the stride/air pose immediately instead of sliding in a frozen hold.
 	if not is_on_floor():
 		return VisualState.JUMP_RISE if velocity.y < 0.0 else VisualState.JUMP_FALL
-	if absf(velocity.x) >= 40.0 and (_dash_exit_blend_remaining > 0.0 or _attack_exit_blend_remaining > 0.0 or _skill_exit_blend_remaining > 0.0):
-		return VisualState.RUN
-	if _dash_exit_blend_remaining > 0.0:
+	if _is_ground_dash_recovering():
 		return VisualState.DASH_RECOVERY
+	if absf(velocity.x) >= 40.0 and (_attack_exit_blend_remaining > 0.0 or _skill_exit_blend_remaining > 0.0):
+		return VisualState.RUN
 	if _attack_exit_blend_remaining > 0.0:
 		return VisualState.ATTACK_RECOVERY
 	if _skill_exit_blend_remaining > 0.0:
@@ -1585,7 +1658,7 @@ func _resolve_visual_state() -> int:
 		return VisualState.LAND
 	if _turn_remaining > 0.0:
 		return VisualState.TURN
-	if _ground_braking and _movement_blend > 0.04 and absf(velocity.x) < run_speed * 0.48:
+	if _ground_braking and _movement_blend > 0.04 and absf(velocity.x) < run_speed * BRAKE_POSE_SPEED_RATIO:
 		return VisualState.BRAKE
 	if _movement_blend > 0.04:
 		return VisualState.RUN
@@ -1599,6 +1672,10 @@ func _update_hero_visuals(delta: float = 1.0 / 60.0) -> void:
 	var previous_visual_state: int = _visual_state
 	var next_visual_state: int = _resolve_visual_state()
 	var state_changed: bool = next_visual_state != _visual_state
+	var air_pose := next_visual_state in [VisualState.JUMP_RISE, VisualState.JUMP_FALL]
+	var landing_pose := next_visual_state == VisualState.LAND
+	var dash_pose := next_visual_state in [VisualState.DASH, VisualState.DASH_RECOVERY]
+	var dash_boundary := dash_pose or previous_visual_state in [VisualState.DASH, VisualState.DASH_RECOVERY]
 	var starts_running := state_changed and next_visual_state == VisualState.RUN and previous_visual_state in [VisualState.IDLE, VisualState.BRAKE]
 	if state_changed:
 		_visual_state = next_visual_state
@@ -1615,11 +1692,12 @@ func _update_hero_visuals(delta: float = 1.0 / 60.0) -> void:
 		_run_start_remaining = 0.0
 
 	var previous_position: Vector2 = hero_sprite.position
+	var previous_texture: Texture2D = _current_texture
+	var previous_head := _pose_head_position(hero_sprite) if air_pose and previous_texture != null else Vector2.ZERO
 	var previous_base_position := previous_position - _pose_alignment_offset
 	_pose_alignment_offset = Vector2.ZERO
 	var previous_scale: Vector2 = hero_sprite.scale
 	var previous_rotation: float = hero_sprite.rotation
-	var previous_texture: Texture2D = _current_texture
 	var previous_flip_h: bool = hero_sprite.flip_h
 	var previous_offset := hero_sprite.offset
 	var previous_material := hero_sprite.material
@@ -1661,7 +1739,7 @@ func _update_hero_visuals(delta: float = 1.0 / 60.0) -> void:
 	var target_position: Vector2 = hero_sprite.position
 	var target_scale: Vector2 = hero_sprite.scale
 	var target_rotation: float = hero_sprite.rotation
-	if _sprite_pose_initialized:
+	if _sprite_pose_initialized and not dash_pose:
 		var smoothing_rate: float = _get_pose_smoothing_rate(_visual_state)
 		var pose_blend: float = 1.0 - exp(-smoothing_rate * maxf(delta, 0.0001))
 		if state_changed:
@@ -1701,8 +1779,28 @@ func _update_hero_visuals(delta: float = 1.0 / 60.0) -> void:
 	else:
 		_sprite_pose_initialized = true
 	var strike_has_planted_foot := _moving_ground_slash and _is_planted_strike(_current_texture)
-	if strike_has_planted_foot and _weapon_id != WeaponCatalog.SWORD:
+	if air_pose and previous_texture != null:
+		if previous_texture != _current_texture or previous_flip_h != hero_sprite.flip_h:
+			_air_head_offset = (previous_head - _pose_head_position(hero_sprite)).limit_length(AIR_HEAD_MAX_OFFSET)
+		else:
+			_air_head_offset *= exp(-AIR_HEAD_EASING_RATE * delta)
+		_pose_alignment_offset = _air_head_offset
+		hero_sprite.position += _pose_alignment_offset
+	else:
+		_air_head_offset = Vector2.ZERO
+	if landing_pose and _is_landing_compressed():
+		var contact := _pose_boot_position(POSE_ANCHORS.LANDING_BOOTS[_weapon_id])
+		var progress := 1.0 - _landing_squash_remaining / _landing_recovery_duration
+		var contact_weight := 1.0 - smoothstep(0.20, LANDING_COMPRESSION_FRACTION, progress)
+		_pose_alignment_offset.x = clampf(_ground_pose_origin_x - global_position.x, -10.0, 10.0) * contact_weight
+		_pose_alignment_offset.y = BODY_FLOOR_OFFSET - contact.y
+		hero_sprite.position += _pose_alignment_offset
+	elif strike_has_planted_foot and _weapon_id != WeaponCatalog.SWORD:
 		_align_forward_strike_boot(previous_texture)
+	elif _moving_ground_slash and _current_texture.resource_path.get_file() == "hero_attack_forward_follow.png":
+		var contact := _pose_boot_position(POSE_ANCHORS.FORWARD_FOLLOW_BOOTS[_weapon_id])
+		_pose_alignment_offset.y = BODY_FLOOR_OFFSET - contact.y
+		hero_sprite.position.y += _pose_alignment_offset.y
 	elif strike_has_planted_foot or _visual_state == VisualState.BRAKE or (_visual_state == VisualState.RUN and _is_pushing_off()):
 		# Keep the loaded boot fixed in world space while the collision origin advances.
 		# The window is short enough that the sprite stays close to its collision shape.
@@ -1755,7 +1853,9 @@ func _update_hero_visuals(delta: float = 1.0 / 60.0) -> void:
 		# Twin/greatsword keep the old frame for their first few windup ticks.
 		# Carry the boundary until their first actual texture change.
 		var planted_transition := (
-			starts_running or previous_visual_state == VisualState.BRAKE or _visual_state in [VisualState.BRAKE, VisualState.TURN]
+			dash_boundary or air_pose or landing_pose or previous_visual_state == VisualState.LAND or starts_running
+			or previous_visual_state in [VisualState.BRAKE, VisualState.TURN]
+			or _visual_state in [VisualState.BRAKE, VisualState.TURN]
 			or (_visual_state == VisualState.ATTACK and _moving_ground_slash)
 			or (previous_visual_state == VisualState.ATTACK and _visual_state == VisualState.RUN
 				and previous_texture != null
@@ -1843,6 +1943,11 @@ func _pose_head_position(sprite: Sprite2D) -> Vector2:
 	anchor += sprite.offset
 	return sprite.position + (anchor * sprite.scale).rotated(sprite.rotation)
 
+func _pose_boot_position(boot: Vector2) -> Vector2:
+	if hero_sprite.flip_h:
+		boot.x = -boot.x
+	return hero_sprite.transform * (boot + hero_sprite.offset)
+
 
 func _apply_weapon_pose_calibration() -> void:
 	hero_sprite.self_modulate = Color.WHITE
@@ -1850,6 +1955,9 @@ func _apply_weapon_pose_calibration() -> void:
 		# Use the same edge treatment in idle and every swing; weapon colours must not switch.
 		(hero_sprite.material as ShaderMaterial).set_shader_parameter(&"matte_radius", 1.0)
 	if _current_texture == null or _weapon_id == WeaponCatalog.SWORD:
+		return
+	if _visual_state in [VisualState.DASH, VisualState.DASH_RECOVERY]:
+		# The dash computes its own contact height and head trajectory.
 		return
 	var texture_path: String = _current_texture.resource_path
 	# All weapon frames already carry the exact canonical head at source scale.
@@ -1931,6 +2039,8 @@ func _warm_weapon_poses() -> void:
 	# Do disk loads and sole scans during scene entry, never on a first swing or Q.
 	_weapon_pose_cache = _shared_weapon_pose_cache
 	_sole_cache = _shared_sole_cache
+	for texture in [HERO_IDLE, HERO_SPRINT_BRACE]:
+		_get_boot_baseline(texture)
 	for weapon in WEAPON_POSE_DIRECTORIES:
 		var names: Array[String] = ["hero_idle", "hero_jump_takeoff", "hero_jump_rise", "hero_jump_apex", "hero_jump_fall", "hero_land", "hero_attack_recovery", "hero_skill_a", "hero_skill_b"]
 		for direction in ["forward", "up", "down"]:
@@ -1996,7 +2106,7 @@ func _resolve_weapon_texture_alias(texture: Texture2D) -> Texture2D:
 		return _weapon_pose_texture(&"hero_jump_takeoff", texture)
 	if texture == HERO_JUMP_RISE:
 		return _weapon_pose_texture(&"hero_jump_rise", texture)
-	if texture == HERO_JUMP_APEX or texture == HERO_JUMP_TUCK:
+	if texture == HERO_JUMP_APEX:
 		return _weapon_pose_texture(&"hero_jump_apex", texture)
 	if texture == HERO_JUMP_FALL:
 		return _weapon_pose_texture(&"hero_jump_fall", texture)
@@ -2085,7 +2195,7 @@ func _animate_brake() -> void:
 	if _weapon_id == WeaponCatalog.SWORD:
 		_set_texture(HERO_SPRINT_BRACE)
 		return
-	var brace := 1.0 - clampf(absf(velocity.x) / (run_speed * 0.48), 0.0, 1.0)
+	var brace := 1.0 - clampf(absf(velocity.x) / (run_speed * BRAKE_POSE_SPEED_RATIO), 0.0, 1.0)
 	_set_texture(_run_texture(0 if _run_cycle < RUN_FRAME_COUNT * 0.5 else 6))
 	hero_sprite.rotation = _facing * 0.075 * brace
 	hero_sprite.position.y += brace
@@ -2124,11 +2234,8 @@ func _animate_jump_rise() -> void:
 
 
 func _animate_jump_fall() -> void:
-	# Stepping off a ledge starts extending immediately; it is not a jump apex.
-	if velocity.y < 120.0 and _airborne_time >= 0.12:
+	if not _extend_air_legs and velocity.y < 190.0:
 		_set_texture(_weapon_pose_texture(&"hero_jump_apex", HERO_JUMP_APEX))
-	elif velocity.y < 300.0:
-		_set_texture(_weapon_pose_texture(&"hero_jump_apex", HERO_JUMP_TUCK))
 	else:
 		_set_texture(_weapon_pose_texture(&"hero_jump_fall", HERO_JUMP_FALL))
 	_apply_air_pose()
@@ -2145,51 +2252,57 @@ func _apply_air_pose() -> void:
 	)
 	hero_sprite.rotation = _facing * (rise_weight * 0.018 - fall_weight * 0.014)
 	hero_sprite.scale = Vector2(
-		HERO_SCALE * (1.0 - rise_weight * 0.008),
-		HERO_SCALE * (1.0 + rise_weight * 0.012)
+		HERO_SCALE * (1.0 - rise_weight * 0.018),
+		HERO_SCALE * (1.0 + rise_weight * 0.033)
 	)
 
 
 func _animate_land() -> void:
-	var moving: bool = absf(velocity.x) >= 40.0
+	var moving := absf(velocity.x) >= LANDING_RUN_THRESHOLD
 	var landing_progress: float = 1.0 - _landing_squash_remaining / _landing_recovery_duration
 	landing_progress = clampf(landing_progress, 0.0, 1.0)
-	if landing_progress < 0.58:
-		var crouch_recovery: float = smoothstep(0.0, 1.0, landing_progress / 0.58)
+	if _is_landing_compressed():
+		var release := smoothstep(0.0, LANDING_COMPRESSION_FRACTION, landing_progress)
+		var compression := lerpf(0.018, 0.064, _landing_impact) * (1.0 - release)
 		_set_texture(_weapon_pose_texture(&"hero_land", HERO_LAND))
-		hero_sprite.position.y += lerpf(1.2, 0.2, crouch_recovery)
+		hero_sprite.scale = Vector2(HERO_SCALE * (1.0 + compression * 0.40), HERO_SCALE * (1.0 - compression))
+		hero_sprite.position.x += _facing * compression * 22.0
 	else:
-		var stand_up: float = smoothstep(0.0, 1.0, (landing_progress - 0.58) / 0.42)
 		_set_texture(_run_texture() if moving else HERO_IDLE)
-		hero_sprite.position.y += lerpf(0.6, 0.0, stand_up)
-	hero_sprite.scale = Vector2(HERO_SCALE, HERO_SCALE)
 
 
 func _animate_dash() -> void:
-	var dash_progress: float = clampf(
-		1.0 - _dash_remaining / maxf(dash_duration, 0.001),
-		0.0,
-		1.0
-	)
-	if dash_progress < 0.24:
-		_set_texture(_run_texture(5))
-	elif dash_progress < 0.74:
-		_set_texture(_run_texture(6))
+	var progress := clampf(1.0 - _dash_remaining / maxf(dash_duration, 0.001), 0.0, 1.0)
+	var grounded := is_on_floor()
+	const LAUNCH_END := 0.21
+	const EXTEND_START := 0.73
+	if progress < LAUNCH_END:
+		_set_texture(HERO_SPRINT_PUSH if grounded and _weapon_id == WeaponCatalog.SWORD else HERO_JUMP_TAKEOFF)
+	elif progress < EXTEND_START:
+		_set_texture(HERO_JUMP_APEX)
 	else:
-		_set_texture(_run_texture(4))
-	var dash_punch: float = sin(dash_progress * PI)
-	hero_sprite.position += Vector2(_facing * (4.0 + dash_punch * 3.0), 1.0)
-	hero_sprite.rotation = -_facing * lerpf(0.018, 0.034, dash_punch)
-	hero_sprite.scale = Vector2(
-		HERO_SCALE * (1.10 + dash_punch * 0.08),
-		HERO_SCALE * (0.90 - dash_punch * 0.05)
-	)
+		_set_texture(HERO_JUMP_FALL)
+	var drive := sin(progress * PI)
+	hero_sprite.rotation = _facing * (0.02 + 0.10 * drive)
+	var dash_head := Vector2(_facing * (13.0 + 6.0 * drive), -34.0 - 4.0 * drive)
+	var head := _dash_entry_head.lerp(dash_head, smoothstep(0.0, 0.30, progress))
+	hero_sprite.position += head - _pose_head_position(hero_sprite)
+	if grounded and progress < LAUNCH_END:
+		var boot := _pose_boot_position(POSE_ANCHORS.DASH_LAUNCH_BOOTS[_weapon_id])
+		hero_sprite.position.y += BODY_FLOOR_OFFSET - boot.y
+	elif grounded and progress >= EXTEND_START:
+		var boot := _pose_boot_position(POSE_ANCHORS.DASH_EXTEND_BOOTS[_weapon_id])
+		hero_sprite.position.y += minf(0.0, BODY_FLOOR_OFFSET - boot.y)
 
 
 func _animate_dash_recovery() -> void:
-	# Rejoin locomotion on a planted pose instead of displaying a single frozen
-	# travel frame between the dash and the next run cycle.
-	_set_texture(_run_texture(0))
+	var progress := 1.0 - _dash_exit_blend_remaining / DASH_EXIT_BLEND_DURATION
+	if progress < 0.55 or _ground_braking:
+		_set_texture(HERO_SPRINT_BRACE if _weapon_id == WeaponCatalog.SWORD else HERO_LAND)
+	else:
+		_set_texture(_run_texture(0))
+	var sole := _get_boot_baseline(_current_texture)
+	hero_sprite.position.y = BODY_FLOOR_OFFSET - sole * HERO_SCALE
 
 
 func _animate_hurt() -> void:
@@ -2313,10 +2426,7 @@ func _is_planted_strike(texture: Texture2D) -> bool:
 
 
 func _align_forward_strike_boot(previous_texture: Texture2D) -> void:
-	var boot: Vector2 = POSE_ANCHORS.FORWARD_STRIKE_BOOTS[_weapon_id]
-	if hero_sprite.flip_h:
-		boot.x = -boot.x
-	var contact := hero_sprite.transform * (boot + hero_sprite.offset)
+	var contact := _pose_boot_position(POSE_ANCHORS.FORWARD_STRIKE_BOOTS[_weapon_id])
 	if previous_texture != _current_texture:
 		_ground_pose_origin_x = global_position.x + contact.x
 	_pose_alignment_offset.x = clampf(_ground_pose_origin_x - global_position.x - contact.x, -16.0, 16.0)
@@ -2875,7 +2985,7 @@ func _draw() -> void:
 
 	if _landing_squash_remaining > 0.0 and is_on_floor():
 		var landing_time: float = 1.0 - _landing_squash_remaining / _landing_recovery_duration
-		var dust_alpha: float = 0.28 * (1.0 - clampf(landing_time, 0.0, 1.0))
+		var dust_alpha := lerpf(0.08, 0.28, _landing_impact) * (1.0 - clampf(landing_time, 0.0, 1.0))
 		draw_circle(Vector2(-17.0, 24.0), 5.0 + landing_time * 5.0, Color(0.50, 0.78, 0.82, dust_alpha))
 		draw_circle(Vector2(17.0, 24.0), 4.0 + landing_time * 4.0, Color(0.50, 0.78, 0.82, dust_alpha))
 
