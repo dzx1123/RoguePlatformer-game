@@ -329,10 +329,13 @@ func _draw() -> void:
 	if route_complete:
 		draw_string(ThemeDB.fallback_font, Vector2(430, 130), _completion_text(), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color("#77ead5"))
 	for rect: Rect2 in platforms:
-		preload("res://scripts/forge_platform_art.gd").draw_platform(self, rect)
+		preload("res://scripts/forge_platform_art.gd").draw_platform(self, rect, _platform_style(rect))
 	for vent: Rect2 in _display_vents():
 		_draw_vent(vent)
 	_draw_hud()
+
+func _platform_style(_rect: Rect2) -> StringName:
+	return &"basalt"
 
 func _draw_vent(vent: Rect2) -> void:
 	var phase := _vent_phase(vent)

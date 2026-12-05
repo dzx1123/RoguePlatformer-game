@@ -165,7 +165,7 @@ func run_test():
 			return
 		scene.reward_view._upgrade_buttons[choice].pressed.emit()
 		assert(scene.room_index == 19 and scene.claimed.has(&"forge_39"))
-		if not check(scene.route_hint_label.text.contains("过载") and not is_instance_valid(scene.room_portal), "Room 40 must replace the supply hint and wait for the boss before offering the exit"):
+		if not check(scene.route_hint_label.text.contains("炉心震荡") and not is_instance_valid(scene.room_portal), "Room 40 must replace the supply hint and wait for the boss before offering the exit"):
 			return
 		assert(scene.player.get_current_health() == (70 if choice == 0 else 50))
 		assert(scene.player.get_max_health() == maximum + (20 if choice == 1 else 0))

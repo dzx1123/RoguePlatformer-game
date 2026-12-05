@@ -107,6 +107,8 @@ func run_test() -> void:
 	create_timer(65.0).timeout.connect(func(): fail("Trial and shop verification timed out"))
 	var scene = load("res://scenes/Chapter2Journey.tscn").instantiate()
 	scene.persistence_enabled = false
+	var settings_path := "res://test_output/chapter2_shop_%d_settings.json" % OS.get_process_id()
+	scene.input_settings = RogueSettingsStore.new(settings_path)
 	root.add_child(scene)
 	scene._load_layout(12)
 	if scene._choice_title(&"trial").contains("重试"):
@@ -165,15 +167,66 @@ func run_test() -> void:
 	if scene.room_index != 14 or scene.gold != 100 - cost or scene.player.get_total_run_upgrade_count() != upgrades + 1:
 		fail("The shop did not charge for one purchase and advance")
 		return
+	var feedback: Dictionary = scene.reward_feedback.get_snapshot()
+	if feedback.kind != &"shop" or not feedback.title.contains("消耗 %d 金币" % cost):
+		fail("The purchase feedback omitted its confirmed cost")
+		return
 	if scene.choose_mid_option(0) or not is_instance_valid(scene.entry_beam):
 		fail("The shop purchase repeated or missed the next room arrival")
 		return
 	if not await verify_trial_rewards(scene):
 		return
+	if not await verify_shop_rebound_exit(scene):
+		return
+	if not await verify_blocked_wave_notice(scene):
+		return
 	scene.queue_free()
 	await process_frame
+	SafeJsonStore.remove_dictionary(settings_path)
 	print("chapter2_trial_shop_smoke: PASS")
 	quit()
+
+func verify_shop_rebound_exit(scene: Node) -> bool:
+	for key: Key in [KEY_1, KEY_ENTER]:
+		scene.claimed.erase(&"forge_34")
+		scene._load_layout(13, true)
+		scene.gold = 100
+		if not scene.input_settings.rebind(&"interact", key) or not await enter_portal(scene):
+			return fail("Could not open the shop with a rebound interaction key")
+		var first_card: Button = scene.reward_view._upgrade_buttons[0]
+		first_card.grab_focus()
+		if key == KEY_1 and first_card.get_node("CardRarity").text.contains("[1]"):
+			return fail("The shop advertised the exit key as a purchase shortcut")
+		var upgrades: int = scene.player.get_total_run_upgrade_count()
+		var press := InputEventKey.new()
+		press.keycode = key
+		press.pressed = true
+		Input.parse_input_event(press)
+		await process_frame
+		var release := press.duplicate() as InputEventKey
+		release.pressed = false
+		Input.parse_input_event(release)
+		await process_frame
+		if scene.room_index != 14 or scene.gold != 100 or scene.player.get_total_run_upgrade_count() != upgrades:
+			return fail("The shop exit key bought the focused item")
+	scene.input_settings.reset_bindings()
+	return true
+
+func verify_blocked_wave_notice(scene: Node) -> bool:
+	scene._load_layout(9, true)
+	for enemy: RogueEnemy in scene.living_enemies():
+		enemy.defeat()
+	var spawn_point: Vector2 = scene.rooms[9].waves[0][0].position
+	scene.player.position = spawn_point
+	await create_timer(2.0).timeout
+	if scene.next_wave != 0 or scene.wave_status_label.text != "第 2/2 波 · 离开增援落点":
+		return fail("The HUD did not tell the player to leave the occupied spawn point")
+	Input.action_press(&"move_left")
+	await create_timer(0.55).timeout
+	Input.action_release(&"move_left")
+	if scene.next_wave != 1 or not scene.wave_status_label.text.begins_with("第 2/2 波 · 剩余"):
+		return fail("Leaving the blocked spawn did not resume the wave and update its status")
+	return true
 
 func fail(message: String) -> bool:
 	push_error(message)

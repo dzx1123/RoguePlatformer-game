@@ -8,6 +8,15 @@ const EASY := 0
 const MEDIUM := 1
 const HARD := 2
 
+static func difficulty_name(difficulty: int) -> String:
+	match difficulty:
+		EASY:
+			return "简单"
+		HARD:
+			return "困难"
+		_:
+			return "中等"
+
 const NORMAL := 0
 const TREASURE := 1
 const ELITE := 2

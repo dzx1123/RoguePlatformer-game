@@ -103,6 +103,13 @@ func _verify_time_trial(main: Node2D, player: RoguePlayer) -> bool:
 	player.set("_hurt_invulnerability_remaining", 0.0)
 	main.set("_objective_trap_pulse_remaining", 0.0)
 	var health_before: int = player.get_current_health()
+	# Physics is disabled for this fixture, so finish the spawn lock explicitly.
+	main.call(&"_update_room_objective", 0.02)
+	if not is_equal_approx(player.get_current_health(), health_before):
+		_fail("A trap damaged the player during room arrival")
+		return false
+	player.set("_arrival_remaining", 0.0)
+	main.set("_objective_trap_pulse_remaining", 0.0)
 	main.call(&"_update_room_objective", 0.02)
 	if player.get_current_health() >= health_before:
 		_fail("Trap pulse did not use the player damage interface")

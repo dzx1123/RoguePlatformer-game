@@ -64,7 +64,12 @@ func _spawn_boss_ember(origin: Vector2, target_position: Vector2) -> void:
 func _physics_process(delta: float) -> void:
 	if room_index == 19 and not paused and not ritual_open:
 		if overheat and is_instance_valid(overseer) and overseer.get_current_health() > 0 and not player.is_dead():
-			heat_zones = [rooms[19].heat[int(floor((elapsed + delta) / HEAT_PERIOD)) % 2]]
+			if overseer.holds_vents():
+				# Re-enter the idle portion of this vent cycle after the pulse recovery.
+				elapsed = floorf(elapsed / HEAT_PERIOD) * HEAT_PERIOD
+				heat_zones = []
+			else:
+				heat_zones = [rooms[19].heat[int(floor((elapsed + delta) / HEAT_PERIOD)) % 2]]
 		else:
 			heat_zones = []
 	super._physics_process(delta)
@@ -126,7 +131,7 @@ func choose_final_option(index: int) -> bool:
 	else:
 		if index == 0:
 			last_reward = "战前补给：恢复 %d 生命" % player.heal(SUPPLY_HEAL)
-		elif not player.apply_run_upgrade(&"vitality_rune"):
+		elif not _grant_room_upgrade(&"vitality_rune"):
 			gold += 15
 			last_reward = "生命铸纹已满层：金币 +15"
 		else:
@@ -160,6 +165,8 @@ func _branch_interaction_prompt() -> String:
 
 func _draw() -> void:
 	super._draw()
+	if is_instance_valid(overseer) and overseer.is_core_pulse_active() and not player.is_dead():
+		_draw_core_pulse()
 	if room_index == 16 and not branch_choices.has(37):
 		var sign_face := Rect2(BRANCH_SIGN - Vector2(92, 95), Vector2(184, 38))
 		var frame := Color("#8ce1d5")
@@ -172,6 +179,31 @@ func _draw() -> void:
 		draw_string(ThemeDB.fallback_font, Vector2(380, 295), "余烬铸庭 · 20 房独立试玩已完成", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color("#ffce92"))
 		draw_string(ThemeDB.fallback_font, Vector2(380, 338), "金币 %d · 强化 %d · 第三章待开放" % [gold, player.get_total_run_upgrade_count()], HORIZONTAL_ALIGNMENT_LEFT, -1, 21)
 		draw_string(ThemeDB.fallback_font, Vector2(380, 390), "F2 重新试玩 · 当前未写入正式通关进度", HORIZONTAL_ALIGNMENT_LEFT, -1, 18)
+
+func _draw_core_pulse() -> void:
+	var warning: bool = overseer.state == BOSS.State.PULSE_WARNING
+	var progress := clampf(1.0 - overseer.remaining / BOSS.PULSE_WARNING_DURATION, 0.0, 1.0) if warning else 1.0
+	var intensity := 1.0 if warning else clampf(overseer.remaining / BOSS.PULSE_IMPACT_DURATION, 0.0, 1.0)
+	var fill_opacity := 0.13
+	if not warning:
+		fill_opacity = 0.17 if input_settings.get_reduced_effects_enabled() else 0.36
+	var color := Color("#ffca86") if warning else Color("#ff8155")
+	var safe := BOSS.PULSE_SAFE_AREA
+	for area in BOSS.PULSE_AREAS:
+		draw_rect(area, Color(color, fill_opacity * intensity))
+		draw_rect(area, Color(color, intensity), false, 2.0)
+		for x in range(int(area.position.x) + 20, int(area.end.x) - 22, 48):
+			var base := Vector2(x, area.end.y - 16.0)
+			draw_polyline(PackedVector2Array([base - Vector2(10, 0), base - Vector2(0, 10), base + Vector2(10, 0)]), Color(color, 0.72 * intensity), 2.0, true)
+	var safe_color := Color("#9bf0e6")
+	draw_rect(safe, Color(safe_color, 0.12 * intensity))
+	draw_rect(safe, Color(safe_color, intensity), false, 2.0)
+	var plate := Rect2(Vector2(safe.position.x - 16.0, safe.position.y - 44.0), Vector2(safe.size.x + 32.0, 34.0))
+	draw_rect(plate, Color("#18252c"))
+	draw_rect(plate, safe_color, false, 1.5)
+	draw_rect(Rect2(plate.position + Vector2(4.0, 29.0), Vector2((plate.size.x - 8.0) * progress, 2.0)), color)
+	var cue := "炉心震荡 · 跳起或进安全区" if warning else "安全区"
+	draw_string(ThemeDB.fallback_font, plate.position + Vector2(0.0, 22.0), cue, HORIZONTAL_ALIGNMENT_CENTER, plate.size.x, 16, safe_color)
 
 func _draw_forge_background() -> void:
 	super._draw_forge_background()

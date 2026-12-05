@@ -152,6 +152,7 @@ const NIGHT_BAT_SPRITE_SCALE := 2.15
 
 var directional_melee := false
 var directional_melee_floor_y := INF
+var defend_patrol_lane := false
 var _variant: int = 0
 var _role: int = EnemyRole.MELEE
 var _rank: int = EnemyRank.NORMAL
@@ -982,7 +983,10 @@ func _update_night_bat_dive_velocity(attack_progress: float, delta: float) -> vo
 
 
 func _get_desired_speed() -> float:
-	if _target_is_visible():
+	var target_on_lane := _target_is_visible()
+	if target_on_lane and defend_patrol_lane:
+		target_on_lane = absf(_target.global_position.y - global_position.y) <= MELEE_ATTACK_REACH_Y
+	if target_on_lane:
 		var target_delta: float = _target.global_position.x - global_position.x
 		var target_direction: float = _facing
 		if absf(target_delta) > 6.0:
@@ -1002,7 +1006,12 @@ func _get_desired_speed() -> float:
 				return target_direction * _get_ranged_move_speed()
 			return 0.0
 		if distance_x > MELEE_ATTACK_REACH_X:
-			return target_direction * _get_melee_chase_speed()
+			var chase_speed := _get_melee_chase_speed()
+			if defend_patrol_lane:
+				# Slimes under a raised route must leave an opening for a chosen descent.
+				var stop_x := clampf(_target.global_position.x, _patrol_left, _patrol_right)
+				return clampf((stop_x - global_position.x) * 10.0, -chase_speed, chase_speed)
+			return target_direction * chase_speed
 		return 0.0
 
 	if global_position.x <= _patrol_left:

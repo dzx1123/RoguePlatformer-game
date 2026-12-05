@@ -21,10 +21,16 @@ func run_test() -> void:
 	root.add_child(room)
 	room.set_physics_process(false)
 
-	room._load_layout(8)
-	if room.living_enemies().size() != 2 or not directional_melees(room).is_empty():
-		fail("Room 29 must retain its existing melee behavior")
-		return
+	for number in [22, 25, 29]:
+		room._load_layout(number - 21)
+		room.player.set_physics_process(false)
+		var early_slimes := directional_melees(room)
+		if early_slimes.size() != 2:
+			fail("Room %d must show a directional windup for both slimes" % number)
+			return
+		for slime: RogueEnemy in early_slimes:
+			if not check_directional_melee(room, slime, "Room %d" % number):
+				return
 
 	room._load_layout(9)
 	room.player.set_physics_process(false)
@@ -57,6 +63,8 @@ func run_test() -> void:
 	if slimes.size() != 2:
 		fail("Room 36 must enable the directional windup for both melee slimes")
 		return
+	if not check_walkway_patrol_lanes(room, slimes):
+		return
 	for slime: RogueEnemy in slimes:
 		if not check_directional_melee(room, slime, "Room 36"):
 			return
@@ -73,6 +81,30 @@ func directional_melees(room: Node) -> Array[RogueEnemy]:
 		if enemy.directional_melee:
 			result.append(enemy)
 	return result
+
+
+func check_walkway_patrol_lanes(room: Node, slimes: Array[RogueEnemy]) -> bool:
+	var target := HitCounter.new()
+	room.add_child(target)
+	var center_x := 910.0
+	for slime in slimes:
+		var original_position := slime.global_position
+		var inward := signf(center_x - original_position.x)
+		slime.set_target(target)
+		slime._patrol_direction = -inward
+		target.global_position = Vector2(center_x, original_position.y - 108.0)
+		if signf(slime._get_desired_speed()) != -inward:
+			return fail("Room 36 slimes must keep patrolling when the player is on the upper route")
+		target.position.y = original_position.y
+		if signf(slime._get_desired_speed()) != inward:
+			return fail("Room 36 slimes must pursue a nearby player along their own lane")
+		slime.global_position.x = slime._patrol_right if inward > 0.0 else slime._patrol_left
+		if not is_zero_approx(slime._get_desired_speed()):
+			return fail("Room 36 slimes must leave room between their lanes for the player to descend")
+		slime.global_position = original_position
+		slime.set_target(room.player)
+	target.queue_free()
+	return true
 
 
 func check_directional_melee(room: Node, melee: RogueEnemy, encounter: String) -> bool:

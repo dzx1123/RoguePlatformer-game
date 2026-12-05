@@ -13,6 +13,7 @@ var _save_path: String = DEFAULT_SAVE_PATH
 var _meta_shards: int = 0
 var _runs_completed: int = 0
 var _bosses_defeated: int = 0
+var _last_settlement_id: String = ""
 var _unlocked_weapons: Array[StringName] = [WeaponCatalog.SWORD]
 var _selected_weapon: StringName = WeaponCatalog.SWORD
 
@@ -25,6 +26,7 @@ func reset_to_defaults() -> void:
 	_meta_shards = 0
 	_runs_completed = 0
 	_bosses_defeated = 0
+	_last_settlement_id = ""
 	_unlocked_weapons = [WeaponCatalog.SWORD]
 	_selected_weapon = WeaponCatalog.SWORD
 
@@ -41,6 +43,7 @@ func load_progress() -> bool:
 	_meta_shards = maxi(0, int(data.get("meta_shards", 0)))
 	_runs_completed = maxi(0, int(data.get("runs_completed", 0)))
 	_bosses_defeated = maxi(0, int(data.get("bosses_defeated", 0)))
+	_last_settlement_id = str(data.get("last_settlement_id", ""))
 	_unlocked_weapons.clear()
 	var unlocked_values: Array = data.get("unlocked_weapons", []) as Array
 	for unlocked_value in unlocked_values:
@@ -64,23 +67,50 @@ func save_progress() -> Error:
 		"meta_shards": _meta_shards,
 		"runs_completed": _runs_completed,
 		"bosses_defeated": _bosses_defeated,
+		"last_settlement_id": _last_settlement_id,
 		"unlocked_weapons": unlocked_strings,
 		"selected_weapon": String(_selected_weapon),
 	}
 	return SAFE_JSON_STORE_SCRIPT.save_dictionary(_save_path, data)
 
 
-func bank_run(earned_shards: int, victory: bool) -> Array[StringName]:
+func bank_run(earned_shards: int, victory: bool, settlement_id: String = "") -> Array[StringName]:
+	# The same terminal run can be presented again after a crash. Apply it once.
+	if not settlement_id.is_empty() and settlement_id == _last_settlement_id:
+		var already_applied: Array[StringName] = []
+		return already_applied
 	_meta_shards += maxi(0, earned_shards)
 	if victory:
 		_runs_completed += 1
 		_bosses_defeated += 1
+	if not settlement_id.is_empty():
+		_last_settlement_id = settlement_id
 	var newly_unlocked: Array[StringName] = []
 	if _meta_shards >= TWIN_BLADES_UNLOCK_SHARDS:
 		_unlock_weapon(WeaponCatalog.TWIN_BLADES, newly_unlocked)
 	if _runs_completed >= GREATSWORD_UNLOCK_WINS:
 		_unlock_weapon(WeaponCatalog.GREATSWORD, newly_unlocked)
 	return newly_unlocked
+
+
+func bank_and_save_run(earned_shards: int, victory: bool, settlement_id: String) -> Dictionary:
+	if not settlement_id.is_empty() and settlement_id == _last_settlement_id:
+		return {"error": OK, "unlocked": []}
+	var saved_shards := _meta_shards
+	var saved_runs := _runs_completed
+	var saved_bosses := _bosses_defeated
+	var saved_id := _last_settlement_id
+	var saved_weapons := _unlocked_weapons.duplicate()
+	var unlocked := bank_run(earned_shards, victory, settlement_id)
+	var error := save_progress()
+	if error != OK:
+		_meta_shards = saved_shards
+		_runs_completed = saved_runs
+		_bosses_defeated = saved_bosses
+		_last_settlement_id = saved_id
+		_unlocked_weapons = saved_weapons
+		unlocked.clear()
+	return {"error": error, "unlocked": unlocked}
 
 
 func select_weapon(weapon_id: StringName) -> bool:
@@ -100,6 +130,10 @@ func get_runs_completed() -> int:
 
 func get_bosses_defeated() -> int:
 	return _bosses_defeated
+
+
+func get_last_settlement_id() -> String:
+	return _last_settlement_id
 
 
 func get_unlocked_weapons() -> Array[StringName]:

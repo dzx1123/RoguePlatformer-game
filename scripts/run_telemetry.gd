@@ -148,7 +148,7 @@ func record_damage(amount: int, cause: StringName) -> void:
 		_current_room["damage_sources"] = room_sources
 
 
-func record_death(reason: StringName) -> void:
+func record_death(reason: StringName, persist: bool = true) -> void:
 	if not is_run_active():
 		return
 	var reason_name: String = _normalize_name(reason, "unknown")
@@ -161,7 +161,8 @@ func record_death(reason: StringName) -> void:
 	_current_run["deaths"] = deaths
 	if not _current_room.is_empty():
 		_current_room["death_reason"] = reason_name
-	_save_after_event()
+	if persist:
+		_save_after_event()
 
 
 func record_boss_defeat() -> void:
@@ -212,7 +213,7 @@ func record_upgrade_choice(upgrade_id: StringName, weapon_id: StringName) -> voi
 	_save_after_event()
 
 
-func complete_room(outcome: StringName = &"cleared") -> void:
+func complete_room(outcome: StringName = &"cleared", persist: bool = true) -> void:
 	if not is_run_active() or _current_room.is_empty():
 		return
 	_current_room["outcome"] = _normalize_name(outcome, "cleared")
@@ -220,18 +221,22 @@ func complete_room(outcome: StringName = &"cleared") -> void:
 	rooms.append(_current_room.duplicate(true))
 	_current_run["rooms"] = rooms
 	_current_room.clear()
-	_save_after_event()
+	if persist:
+		_save_after_event()
 
 
 func finish_run(
 	victory: bool,
 	ending_weapon_id: StringName,
-	result_reason: StringName = &"completed"
+	result_reason: StringName = &"completed",
+	record_final_death: bool = false
 ) -> Dictionary:
 	if not is_run_active():
 		return {}
+	if record_final_death and not victory and String(_current_room.get("death_reason", "")).is_empty():
+		record_death(result_reason, false)
 	if not _current_room.is_empty():
-		complete_room(&"cleared" if victory else &"failed")
+		complete_room(&"cleared" if victory else &"failed", false)
 	_current_run["active"] = false
 	_current_run["victory"] = victory
 	_current_run["result_reason"] = _normalize_name(result_reason, "completed")

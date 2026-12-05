@@ -85,6 +85,25 @@ func run_test() -> void:
 	await process_frame
 	main = current_scene
 	assert(FileAccess.get_file_as_bytes(SAVE) == saved_story, "Returning from the test must leave the official slot unchanged")
+	var picker: MenuButton = main._chapter2_room_picker
+	main._show_start_screen(false)
+	picker.grab_focus()
+	picker.show_popup()
+	await process_frame
+	var popup := picker.get_popup()
+	var room_choice := popup.get_item_index(38)
+	assert(popup.visible and room_choice >= 0 and popup.get_item_text(room_choice).contains("铸庭前室"))
+	popup.hide()
+	popup.id_pressed.emit(38)
+	await process_frame
+	await process_frame
+	journey = current_scene
+	assert(journey.room_index == 17 and journey.campaign.is_empty() and not journey.persistence_enabled)
+	assert(FileAccess.get_file_as_bytes(SAVE) == saved_story, "Room selection must not update the official slot")
+	journey.return_to_menu()
+	await process_frame
+	await process_frame
+	main = current_scene
 	assert(main._continue_button.is_visible_in_tree())
 	main._continue_button.pressed.emit()
 	assert(not paused and main.get_run_seed() == SEED and main._current_room_index == 0)

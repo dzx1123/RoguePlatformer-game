@@ -99,6 +99,7 @@ const LANDING_RUN_THRESHOLD := 40.0
 const AIR_HEAD_EASING_RATE := 32.0
 const AIR_HEAD_MAX_OFFSET := 14.0
 const TURN_BLEND_DURATION := 0.10
+const TURN_MIRROR_PROGRESS := 0.5
 const ATTACK_HIT_PROGRESS := 0.38
 const ATTACK_FAILSAFE_MARGIN := 0.08
 const ATTACK_EXIT_BLEND_DURATION := 0.085
@@ -108,6 +109,9 @@ const SKILL_EXIT_BLEND_DURATION := 0.11
 const SKILL_POSE_ECHO_DURATION := 0.075
 const DEATH_DURATION := 0.85
 const RESPAWN_INVULNERABILITY := 1.0
+const ROOM_ARRIVAL_DURATION := 0.48
+const ROOM_ARRIVAL_FADE := 0.34
+const ROOM_SPAWN_PROTECTION := 2.50
 const DASH_COOLDOWN := 2.0
 const DASH_EXIT_BLEND_DURATION := 0.085
 const BRAKE_POSE_SPEED_RATIO := 0.48
@@ -237,6 +241,7 @@ var _move_axis := 0.0
 var _ground_braking := false
 var _ground_pose_origin_x := 0.0
 var _turn_remaining: float = 0.0
+var _turn_head_start_x := 0.0
 var _turn_from_facing: float = 1.0
 var _landing_squash_remaining: float = 0.0
 var _landing_recovery_duration: float = LANDING_SQUASH_DURATION
@@ -330,6 +335,9 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	_visual_time += delta
 	if _arrival_remaining > 0.0:
+		_capture_action_inputs(true)
+		_jump_buffer_remaining = maxf(0.0, _jump_buffer_remaining - delta)
+		_action_buffer_remaining = maxf(0.0, _action_buffer_remaining - delta)
 		# Establish floor contact while invisible, so materializing does not
 		# trigger a fall/landing pose on the first controllable frame.
 		velocity = Vector2(0.0, gravity * delta)
@@ -339,7 +347,7 @@ func _physics_process(delta: float) -> void:
 		_landing_squash_remaining = 0.0
 		_airborne_time = 0.0
 		_update_hero_visuals(delta)
-		modulate.a = smoothstep(0.0, 1.0, (0.40 - _arrival_remaining) / 0.40)
+		modulate.a = 1.0 - smoothstep(0.0, ROOM_ARRIVAL_FADE, _arrival_remaining)
 		queue_redraw()
 		return
 	_arrival_idle_blend = minf(1.0, _arrival_idle_blend + delta / 0.65)
@@ -619,10 +627,13 @@ func restore_run_progression(upgrade_counts: Dictionary, current_health: int) ->
 	reset_run_progression()
 	for upgrade: Dictionary in UPGRADE_CATALOG.all_upgrades():
 		var upgrade_id: StringName = upgrade.get("id", &"")
-		var stacks: int = int(upgrade_counts.get(upgrade_id, 0))
+		var stacks := clampi(int(upgrade_counts.get(upgrade_id, 0)), 0, int(upgrade.max_stacks))
 		if stacks <= 0:
 			continue
-		if upgrade_id == &"second_wind":
+		var required_weapon: StringName = upgrade.weapon
+		# Preserve dormant stacks for the next switch. The checkpoint already
+		# contains the health restored by one-time healing rewards.
+		if upgrade_id == &"second_wind" or (required_weapon != &"" and required_weapon != _weapon_id):
 			_run_upgrade_counts[upgrade_id] = stacks
 			continue
 		for _stack_index in range(stacks):
@@ -700,7 +711,9 @@ func enter_room(spawn_position: Vector2, recovery: int = 10) -> void:
 	_current_health = mini(maxi(1, max_health), carried_health + maxi(0, recovery))
 	if _base_ground_surface_y < INF:
 		global_position.y = _base_ground_surface_y - BODY_FLOOR_OFFSET
-	_arrival_remaining = 1.50
+	_arrival_remaining = ROOM_ARRIVAL_DURATION
+	# Resume control sooner while retaining the original total entry protection.
+	_hurt_invulnerability_remaining = ROOM_SPAWN_PROTECTION - ROOM_ARRIVAL_DURATION
 	_arrival_idle_blend = 0.0
 	modulate.a = 0.0
 	health_changed.emit(_current_health, maxi(1, max_health))
@@ -1012,6 +1025,7 @@ func get_total_run_upgrade_count() -> int:
 func _begin_ground_turn(previous_facing: float) -> void:
 	_turn_from_facing = previous_facing
 	_turn_remaining = TURN_BLEND_DURATION
+	_turn_head_start_x = _pose_head_position(hero_sprite).x
 	_run_cycle = 0.0 if _weapon_id == WeaponCatalog.SWORD else 6.0
 	_run_is_settling = false
 	_run_has_settled = false
@@ -1045,7 +1059,7 @@ func _is_landing_compressed() -> bool:
 
 
 func _get_display_facing() -> float:
-	if _turn_remaining > TURN_BLEND_DURATION * 0.5:
+	if _turn_remaining > TURN_BLEND_DURATION * (1.0 - TURN_MIRROR_PROGRESS):
 		return _turn_from_facing
 	return _facing
 
@@ -1174,17 +1188,18 @@ func clear_action_buffer() -> void:
 	_buffered_drop = false
 
 
-func _capture_action_inputs() -> void:
+func _capture_action_inputs(arriving: bool = false) -> void:
 	if not _input_enabled:
 		clear_action_buffer()
 		return
-	# One pending action, latest press wins. Holding attack remains one swing.
-	var attack_pressed := Input.is_action_pressed(&"attack")
-	if attack_pressed and not _attack_button_latched:
-		_queue_action(&"attack")
-	_attack_button_latched = attack_pressed
-	if Input.is_action_just_pressed(&"skill"):
-		_queue_action(&"skill")
+	if not arriving:
+		# One pending action, latest press wins. Holding attack remains one swing.
+		var attack_pressed := Input.is_action_pressed(&"attack")
+		if attack_pressed and not _attack_button_latched:
+			_queue_action(&"attack")
+		_attack_button_latched = attack_pressed
+		if Input.is_action_just_pressed(&"skill"):
+			_queue_action(&"skill")
 	if Input.is_action_just_pressed(&"dash"):
 		_queue_action(&"dash")
 	if Input.is_action_just_pressed(&"jump"):
@@ -1788,6 +1803,8 @@ func _update_hero_visuals(delta: float = 1.0 / 60.0) -> void:
 		hero_sprite.position += _pose_alignment_offset
 	else:
 		_air_head_offset = Vector2.ZERO
+	if _visual_state == VisualState.TURN:
+		_align_turn_contact()
 	if landing_pose and _is_landing_compressed():
 		var contact := _pose_boot_position(POSE_ANCHORS.LANDING_BOOTS[_weapon_id])
 		var progress := 1.0 - _landing_squash_remaining / _landing_recovery_duration
@@ -2209,9 +2226,9 @@ func _animate_turn() -> void:
 	)
 	var braking_weight: float = sin(turn_progress * PI)
 	if _weapon_id == WeaponCatalog.SWORD:
-		_set_texture(HERO_SPRINT_PIVOT if turn_progress < 0.5 else HERO_SPRINT_PUSH)
+		_set_texture(HERO_SPRINT_PIVOT if turn_progress < TURN_MIRROR_PROGRESS else HERO_SPRINT_PUSH)
 	else:
-		_set_texture(_run_texture(6 if turn_progress >= 0.5 else 0))
+		_set_texture(_run_texture(0 if turn_progress < TURN_MIRROR_PROGRESS else 6))
 	hero_sprite.position += Vector2(
 		-_turn_from_facing * braking_weight * 1.4,
 		braking_weight * 0.35
@@ -2221,6 +2238,20 @@ func _animate_turn() -> void:
 		HERO_SCALE * (1.0 + braking_weight * 0.012),
 		HERO_SCALE * (1.0 - braking_weight * 0.010)
 	)
+
+
+func _align_turn_contact() -> void:
+	var progress := 1.0 - _turn_remaining / TURN_BLEND_DURATION
+	var head := _pose_head_position(hero_sprite)
+	# Bring the outgoing head over the support line before mirroring the art.
+	# Continue into the new stride from the same point after the flip.
+	var target_x := lerpf(_turn_head_start_x, 0.0, smoothstep(0.0, TURN_MIRROR_PROGRESS, progress))
+	if progress >= TURN_MIRROR_PROGRESS:
+		target_x = lerpf(0.0, head.x, smoothstep(TURN_MIRROR_PROGRESS, 1.0, progress))
+	_pose_alignment_offset.x = target_x - head.x
+	var sole := _get_boot_baseline(_current_texture)
+	_pose_alignment_offset.y = BODY_FLOOR_OFFSET - _pose_boot_position(Vector2(0.0, sole)).y
+	hero_sprite.position += _pose_alignment_offset
 
 
 func _animate_jump_rise() -> void:

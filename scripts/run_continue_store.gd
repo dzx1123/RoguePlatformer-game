@@ -36,20 +36,23 @@ func load_snapshot() -> bool:
 
 
 func save_snapshot(snapshot: Dictionary) -> Error:
-	if not _persistence_enabled:
-		_snapshot = snapshot.duplicate(true)
-		return OK
-	if not _is_valid_snapshot(snapshot):
-		return ERR_INVALID_DATA
+	if _persistence_enabled:
+		if not _is_valid_snapshot(snapshot):
+			return ERR_INVALID_DATA
+		var error := SAFE_JSON_STORE_SCRIPT.save_dictionary(_save_path, snapshot)
+		if error != OK:
+			return error
 	_snapshot = snapshot.duplicate(true)
-	return SAFE_JSON_STORE_SCRIPT.save_dictionary(_save_path, _snapshot)
+	return OK
 
 
 func clear_snapshot() -> Error:
+	if _persistence_enabled:
+		var error := SAFE_JSON_STORE_SCRIPT.remove_dictionary(_save_path)
+		if error != OK:
+			return error
 	_snapshot.clear()
-	if not _persistence_enabled:
-		return OK
-	return SAFE_JSON_STORE_SCRIPT.remove_dictionary(_save_path)
+	return OK
 
 
 func has_snapshot() -> bool:

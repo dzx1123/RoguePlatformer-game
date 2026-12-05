@@ -168,6 +168,8 @@ const ENEMY_SLIME_SPLAT_SFX := [
 	preload("res://assets/audio/gore_cc0/slime_splat_2.wav"),
 ]
 const ENEMY_CRUNCH_SFX: AudioStream = preload("res://assets/audio/gore_cc0/crunch.ogg")
+const FORGE_METAL_SFX := [preload("res://assets/audio/combat_cc0/impactMetal_medium_002.ogg")]
+const FORGE_TREMOR_SFX := [preload("res://assets/audio/combat_cc0/impactSoft_medium_003.ogg")]
 
 var _player: AudioStreamPlayer
 var _player_attack_voices: Array[AudioStream] = []
@@ -1123,3 +1125,13 @@ func handle_enemy_sound(cue: StringName, is_boss: bool) -> void:
 			play_enemy_bite(is_boss)
 		&"spit":
 			play_enemy_spit(is_boss)
+		&"forge_charge":
+			_play_combat_sample(FORGE_METAL_SFX, -10.0, 0.82 if is_boss else 1.0)
+			_play_combat_sample(_sword_swing_sfx, -12.0, 0.72 if is_boss else 0.88)
+		&"forge_hammer":
+			_play_combat_sample(FORGE_METAL_SFX, -5.0, 0.65)
+			_play_combat_sample(_land_sfx, -9.0, 0.65)
+		&"forge_pulse_warning":
+			_play_combat_sample(_skill_sfx, -8.0, 0.58)
+		&"forge_pulse_hit":
+			_play_combat_sample(FORGE_TREMOR_SFX, -4.0, 0.50)

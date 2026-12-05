@@ -2,10 +2,12 @@ extends SceneTree
 
 class Target extends Node2D:
 	var hits := 0
+	var last_cause := &""
 	func is_dead() -> bool:
 		return false
-	func receive_enemy_attack(_origin: Vector2, _damage: int, _cause: StringName) -> bool:
+	func receive_enemy_attack(_origin: Vector2, _damage: int, cause: StringName) -> bool:
 		hits += 1
+		last_cause = cause
 		return true
 
 func _initialize() -> void:
@@ -30,18 +32,26 @@ func run_test() -> void:
 	target.position = Vector2(800, 590)
 	boss._begin_attack(0)
 	var locked: Rect2 = boss.hammer_rect
+	var hammer_facing: float = boss.locked_facing
 	boss._physics_process(0.5)
 	assert(target.hits == 0 and boss.state == boss.State.HAMMER_WARNING)
-	target.position = Vector2(300, 590)
+	target.position = Vector2(1000, 590)
 	boss._physics_process(0.41)
-	assert(boss.hammer_rect == locked and target.hits == 0, "Hammer must lock and remain dodgeable")
+	assert(boss.hammer_rect == locked and boss._visual_state().facing == hammer_facing and target.hits == 0, "Hammer must lock the impact area and visual direction when the player dodges behind")
 	boss._physics_process(0.16)
 	assert(boss.state == boss.State.RECOVER and boss.remaining >= 1.1)
 	target.position = Vector2(800, 590)
 	boss._begin_attack(0)
 	target.position = boss.hammer_rect.get_center()
-	boss._physics_process(0.91)
-	assert(target.hits == 1)
+	boss._physics_process(0.80)
+	var swing: Dictionary = boss._visual_state()
+	assert(swing.clip == boss.MOTION.Clip.HAMMER_SWING and swing.pose == 2 and target.hits == 0, "The raised hammer must descend before contact without dealing damage")
+	boss._physics_process(0.099)
+	var pre_contact: Dictionary = boss._visual_state()
+	assert(pre_contact.hammer_angle > swing.hammer_angle and pre_contact.hammer_angle < boss.HAMMER_FLOOR_ANGLE and target.hits == 0)
+	boss._physics_process(0.002)
+	var impact: Dictionary = boss._visual_state()
+	assert(impact.pose == pre_contact.pose and is_equal_approx(impact.hammer_angle, boss.HAMMER_FLOOR_ANGLE) and target.hits == 1, "The same hammer rig should reach the ground on the damage update")
 	boss._physics_process(0.01)
 	assert(target.hits == 1, "Hammer hits once")
 	boss.position = Vector2(870, 590)
@@ -78,9 +88,11 @@ func run_test() -> void:
 	assert(scene.embers.get_child_count() == 1)
 	boss._physics_process(0.46)
 	assert(scene.embers.get_child_count() == 2)
+	var before_shift: Dictionary = boss._visual_state()
 	boss._current_health = 260
 	boss._physics_process(0.01)
 	assert(boss.state == boss.State.SHIFT and scene.embers.get_child_count() == 0)
+	assert(boss._visual_state() == before_shift, "The overload should arrest the current motion before lifting the hammer")
 	assert(not scene.overheat and boss.phase == 2)
 	var vents: Array = scene._display_vents()
 	assert(vents.size() == 2 and scene._vent_phase(vents[0]) == scene.VentPhase.IDLE and scene._vent_phase(vents[1]) == scene.VentPhase.IDLE)
@@ -107,6 +119,7 @@ func run_test() -> void:
 	assert(scene.elapsed == before)
 	scene._unhandled_key_input(key)
 	boss.set_physics_process(false)
+	verify_core_pulse(scene, boss, target)
 	boss._begin_attack(1)
 	assert(scene.embers.get_child_count() == 1)
 	boss.receive_player_attack(boss.position, 1, 9999)
@@ -119,3 +132,37 @@ func run_test() -> void:
 	await process_frame
 	print("forge_overseer_smoke: PASS")
 	quit()
+
+func verify_core_pulse(scene: Node, boss: Variant, target: Target) -> void:
+	assert(boss.phase == 2 and boss.attack_index == 0)
+	var hits_before := target.hits
+	target.position = Vector2(300, 592)
+	boss._physics_process(1.11)
+	boss._physics_process(0.46)
+	assert(boss.state == boss.State.PULSE_WARNING and boss.attack_index == 1, "The signature attack must open phase two's rotation")
+	scene.elapsed = 2.5
+	scene._physics_process(0.01)
+	assert(scene.overheat and scene.heat_zones.is_empty(), "Alternating vents must yield to the signature warning")
+	assert(boss.core_pulse_hits(Vector2(300, 592)) and boss.core_pulse_hits(Vector2(1000, 592)))
+	assert(not boss.core_pulse_hits(Vector2(640, 592)), "The marked center is safe even on the floor")
+	assert(not boss.core_pulse_hits(Vector2(300, 500)) and not boss.core_pulse_hits(Vector2(950, 488)), "Both side platforms and high jumps must be safe")
+	boss._physics_process(boss.PULSE_WARNING_DURATION - 0.12)
+	assert(target.hits == hits_before and boss.state == boss.State.PULSE_WARNING, "The signature warning must not deal damage")
+	assert(boss._visual_state().hammer_angle < boss.HAMMER_FLOOR_ANGLE)
+	target.position = Vector2(640, 592)
+	boss._physics_process(0.13)
+	assert(target.hits == hits_before and boss.state == boss.State.PULSE_HIT, "The player can leave a danger lane before impact")
+	assert(is_equal_approx(boss._visual_state().hammer_angle, boss.HAMMER_FLOOR_ANGLE), "The pulse must reach its ground pose on its impact tick")
+	target.position = Vector2(300, 592)
+	boss._physics_process(0.01)
+	assert(target.hits == hits_before, "The impact flash must not hit late entrants")
+	boss._begin_attack(boss.Attack.CORE_PULSE)
+	boss._physics_process(boss.PULSE_WARNING_DURATION + 0.01)
+	assert(target.hits == hits_before + 1 and target.last_cause == &"forge_boss_pulse", "The pulse must hit a grounded player in a marked lane")
+	boss._physics_process(boss.PULSE_IMPACT_DURATION + 0.01)
+	assert(boss.state == boss.State.RECOVER and boss.holds_vents() and is_equal_approx(boss.remaining, boss.RECOVERY_DURATION), "The pulse gives a clear counterattack window")
+	scene._physics_process(0.01)
+	assert(scene.heat_zones.is_empty())
+	boss._physics_process(boss.RECOVERY_DURATION + 0.01)
+	scene._physics_process(0.01)
+	assert(scene.heat_zones.size() == 1 and scene._vent_phase(scene.heat_zones[0]) == scene.VentPhase.IDLE, "Vents resume from a safe cycle and warn again before damaging")

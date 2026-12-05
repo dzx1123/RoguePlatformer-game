@@ -39,7 +39,7 @@ func present(summary: Dictionary, continue_prompt: String) -> void:
 	var lives: int = int(summary.get("lives_remaining", 0))
 	_values[2].text = "%d / 3" % lives
 	_details[2].text = "用剩余命数开启新路线" if lives > 0 else "再次挑战将重新选择难度"
-	_retry.text = "再次挑战"
+	_retry.text = String(summary.get("retry_text", "再次挑战"))
 	visible = true
 	_retry.grab_focus()
 
@@ -189,6 +189,20 @@ func _cause_label(cause: String) -> String:
 			return "首领震地"
 		"arcane_trap":
 			return "地面陷阱"
+		"forge_heat":
+			return "炉口排热"
+		"ember_impact":
+			return "熔火弹爆炸"
+		"ember_beetle_burn":
+			return "甲虫落地灼烧"
+		"forge_guard_charge":
+			return "熔炉守卫冲撞"
+		"forge_boss_charge":
+			return "监炉者冲撞"
+		"forge_boss_hammer":
+			return "监炉者锤击"
+		"forge_boss_pulse":
+			return "炉心震荡"
 		"event_cost":
 			return "奇遇代价"
 		"interrupted":

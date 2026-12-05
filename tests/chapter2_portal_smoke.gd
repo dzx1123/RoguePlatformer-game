@@ -10,6 +10,8 @@ func run_test() -> void:
 	assert(is_instance_valid(scene.entry_beam) and scene.player.modulate.a == 0)
 	assert(is_instance_valid(scene.room_portal))
 	assert(scene.room_portal.global_position.x + scene.room_portal.prompt_offset_x + 284.0 <= 1268.0)
+	var pointer := scene.room_portal.get_node("PromptBubble/PromptPointer") as Polygon2D
+	assert(is_equal_approx(pointer.global_position.x, scene.room_portal.global_position.x))
 	if "capture" in OS.get_cmdline_user_args():
 		root.size = Vector2i(1280, 720)
 		root.content_scale_size = Vector2i(1280, 720)
@@ -78,7 +80,30 @@ func run_test() -> void:
 	scene._sync_room_portal()
 	assert(scene.room_portal.get_meta(&"badge_text") == "奖励")
 	assert(scene.room_portal.get_meta(&"prompt_text").ends_with("领取试炼奖励"))
+	if not await verify_walkway_exit(scene):
+		quit(1)
+		return
 	scene.queue_free()
 	await process_frame
 	print("chapter2_portal_smoke: PASS")
 	quit()
+
+func verify_walkway_exit(scene: Node) -> bool:
+	scene._load_layout(15, true)
+	for enemy in scene.living_enemies():
+		enemy.queue_free()
+	await create_timer(1.5).timeout
+	var ledge: Rect2 = scene.platforms.back()
+	scene.player.position = Vector2(ledge.end.x - 12.0, ledge.position.y - 28.0)
+	Input.action_press(&"move_right")
+	await create_timer(1.4).timeout
+	Input.action_release(&"move_right")
+	if scene.player.is_dead() or not scene.room_portal.is_in_range(scene.player.global_position):
+		push_error("Holding right from the last walkway ledge must safely reach the exit")
+		return false
+	Input.action_press(&"interact")
+	await physics_frame
+	await physics_frame
+	Input.action_release(&"interact")
+	await create_timer(0.3).timeout
+	return scene.room_index == 16

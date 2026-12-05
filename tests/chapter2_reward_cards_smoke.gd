@@ -1,10 +1,18 @@
 extends SceneTree
+
+var settings_path := "res://test_output/chapter2_rewards_%d.settings.json" % OS.get_process_id()
+
 func _initialize():
 	call_deferred("run_test")
 func run_test():
+	create_timer(25.0).timeout.connect(func(): push_error("Chapter 2 rewards timed out"); quit(1))
+	var settings := RogueSettingsStore.new(settings_path)
+	settings.set_reduced_effects_enabled(true)
 	var scene = load("res://scenes/Chapter2Journey.tscn").instantiate()
 	scene.persistence_enabled = false
+	scene.input_settings = RogueSettingsStore.new(settings_path)
 	root.add_child(scene)
+	assert(scene.player.get_reduced_effects_enabled(), "Chapter 2 must apply the persisted player preference on entry")
 	await create_timer(1.8).timeout
 	scene._load_layout(3)
 	scene.player.set_current_health(90)
@@ -17,6 +25,7 @@ func run_test():
 	assert(left.get_node(left.focus_neighbor_right) == right and right.get_node(right.focus_neighbor_right) == left)
 	assert(right.get_node("CardTitle").text == "恢复生命")
 	assert(right.get_node("CardDescription").text == "当前可恢复 10 生命")
+	await verify_accessible_ritual(scene, left, right)
 	right.pressed.emit()
 	assert(scene.room_index == 4 and scene.player.get_current_health() == 100)
 	await verify_full_health_ritual(scene)
@@ -48,10 +57,48 @@ func run_test():
 		assert(button.disabled)
 	assert(scene.choose_mid_option(scene.offered.size()))
 	assert(scene.room_index == 14)
+	scene._load_layout(19)
+	await process_frame
+	assert(not scene.overseer.show_world_health_bar and scene.campaign_presenter.boss_health_background.visible)
 	scene.queue_free()
 	await process_frame
+	settings.set_reduced_effects_enabled(false)
+	var default_scene = load("res://scenes/Chapter2Journey.tscn").instantiate()
+	default_scene.persistence_enabled = false
+	default_scene.input_settings = RogueSettingsStore.new(settings_path)
+	root.add_child(default_scene)
+	assert(not default_scene.player.get_reduced_effects_enabled(), "Chapter 2 must respect a disabled preference")
+	default_scene.queue_free()
+	await process_frame
+	SafeJsonStore.remove_dictionary(settings_path)
 	print("chapter2_reward_cards_smoke: PASS")
 	quit()
+
+
+func verify_accessible_ritual(scene: Node, left: Button, right: Button) -> void:
+	var view: RewardChoiceView = scene.reward_view
+	var labels: Array[Label] = [left.get_node("CardRarity"), left.get_node("CardTitle"), left.get_node("CardDescription"), left.get_node("CardCost"), left.get_node("CardFooter"), view._upgrade_hint]
+	var original_fonts: Array[int] = []
+	for label in labels:
+		original_fonts.append(label.get_theme_font_size("font_size"))
+	var original_focus := left.get_theme_stylebox("focus") as StyleBoxFlat
+	right.grab_focus()
+	scene._toggle_pause()
+	scene.input_settings.set_large_text_enabled(true)
+	scene.input_settings.set_high_contrast_enabled(true)
+	scene._toggle_pause()
+	await process_frame
+	assert(right.has_focus(), "Accessibility changes during pause must preserve the selected card")
+	for index in labels.size():
+		assert(labels[index].get_theme_font_size("font_size") > original_fonts[index])
+	var contrast_focus := left.get_theme_stylebox("focus") as StyleBoxFlat
+	assert(contrast_focus.border_color == Color.WHITE and contrast_focus.border_width_left > original_focus.border_width_left)
+	assert(view._upgrade_hint.get_theme_color("font_color") == Color.WHITE)
+	scene.input_settings.set_large_text_enabled(false)
+	scene.input_settings.set_high_contrast_enabled(false)
+	view.apply_accessibility()
+	for index in labels.size():
+		assert(labels[index].get_theme_font_size("font_size") == original_fonts[index])
 
 
 func verify_full_health_ritual(scene: Node) -> void:

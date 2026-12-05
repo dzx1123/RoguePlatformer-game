@@ -162,12 +162,14 @@ func choose_mid_option(index: int) -> bool:
 		if kind == &"shop" and gold < int(offer.cost):
 			last_reward = "金币不足，可选择不交易"
 			return false
-		if not player.apply_run_upgrade(offer.id):
+		if not _grant_room_upgrade(offer.id):
 			return false
 		if kind == &"toll":
 			player.apply_event_cost(TOLL_COST)
+			outcome = "已获得「%s」· 消耗 %d 生命" % [offer.name, TOLL_COST]
 		elif kind == &"shop":
 			gold -= int(offer.cost)
+			outcome = "已购买「%s」· 消耗 %d 金币" % [offer.name, offer.cost]
 		elif kind == &"rare":
 			outcome = "已获得「%s」" % offer.name
 	claimed[rooms[room_index].id] = true
@@ -175,6 +177,9 @@ func choose_mid_option(index: int) -> bool:
 	_close_choice()
 	_advance_room()
 	return true
+
+func _grant_room_upgrade(id: StringName) -> bool:
+	return player.apply_run_upgrade(id)
 
 func _objective_text() -> String:
 	var room := rooms[room_index]

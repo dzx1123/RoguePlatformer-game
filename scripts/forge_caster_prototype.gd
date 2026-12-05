@@ -5,7 +5,10 @@ const ART := preload("res://scripts/forge_character_art.gd")
 const MOTION := preload("res://scripts/forge_actor_motion.gd")
 const EMBER := preload("res://scripts/forge_ember.gd")
 const CAST_DURATION := EMBER.WARNING + EMBER.FLIGHT
+const DRAW_POSE_DURATION := 0.17
+const AIM_POSE_DURATION := 0.14
 const RELEASE_POSE_DURATION := 0.10
+const FOLLOW_POSE_DURATION := 0.11
 const RETURN_POSE_DURATION := 0.28
 var cast_pose_time := 0.0
 var animation_time := 0.0
@@ -23,7 +26,7 @@ func _process(delta: float) -> void:
 		animation_time += delta
 		var visual := _visual_state()
 		var walking: bool = visual.clip == MOTION.Clip.IDLE and visual.pose == 0 and not _is_defeated and _hurt_remaining <= 0
-		actor_motion.advance(delta, velocity.x, is_on_floor(), walking, _pose_motion(int(visual.pose), float(visual.progress)), float(visual.facing), get_impact_height() * 0.42)
+		actor_motion.advance(delta, velocity.x, is_on_floor(), walking, _pose_motion(int(visual.pose), float(visual.progress)), float(visual.facing), get_impact_height() * MOTION.STRIDE_FACTOR)
 		queue_redraw()
 
 func _pose_motion(pose: int, progress: float = 0.0) -> Vector2:
@@ -43,13 +46,20 @@ func _visual_state() -> Dictionary:
 		return _action_visual(3, MOTION.Clip.IDLE, 0.0, _art_facing())
 	if cast_pose_time > 0.0:
 		var age := CAST_DURATION - cast_pose_time
+		if age < DRAW_POSE_DURATION:
+			return _action_visual(0, MOTION.Clip.CAST_DRAW, age / DRAW_POSE_DURATION, _cast_facing)
+		var aim_start := EMBER.WARNING - AIM_POSE_DURATION
+		if age < aim_start:
+			return _action_visual(1, MOTION.Clip.CAST_LIFT, inverse_lerp(DRAW_POSE_DURATION, aim_start, age), _cast_facing)
 		if age < EMBER.WARNING:
-			return _action_visual(1, MOTION.Clip.CAST_LIFT, age / EMBER.WARNING, _cast_facing)
+			return _action_visual(1, MOTION.Clip.CAST_AIM, inverse_lerp(aim_start, EMBER.WARNING, age), _cast_facing)
 		var released := age - EMBER.WARNING
 		if released < RELEASE_POSE_DURATION:
 			return _action_visual(2, MOTION.Clip.CAST_RELEASE, released / RELEASE_POSE_DURATION, _cast_facing)
+		if released < RELEASE_POSE_DURATION + FOLLOW_POSE_DURATION:
+			return _action_visual(2, MOTION.Clip.CAST_FOLLOW, (released - RELEASE_POSE_DURATION) / FOLLOW_POSE_DURATION, _cast_facing)
 		if released < RELEASE_POSE_DURATION + RETURN_POSE_DURATION:
-			return _action_visual(0, MOTION.Clip.CAST_RETURN, (released - RELEASE_POSE_DURATION) / RETURN_POSE_DURATION, _cast_facing)
+			return _action_visual(0, MOTION.Clip.CAST_RETURN, inverse_lerp(RELEASE_POSE_DURATION + FOLLOW_POSE_DURATION, RELEASE_POSE_DURATION + RETURN_POSE_DURATION, released), _cast_facing)
 		return _action_visual(0, MOTION.Clip.IDLE, 0.0, _cast_facing)
 	return _action_visual(0, MOTION.Clip.IDLE, 0.0, _art_facing())
 
@@ -58,7 +68,9 @@ func _action_visual(pose: int, clip: MOTION.Clip, progress: float, facing: float
 
 func _draw_actor(row: int) -> void:
 	var visual := _visual_state()
-	ART.draw_actor(self, row, int(visual.pose), float(visual.facing), get_impact_height(), _hurt_remaining > 0, _art_alpha(), actor_motion.shape, actor_motion.phase, actor_motion.weight, visual.clip, float(visual.progress))
+	# The projectile is born at the unscaled glove anchor on this pose.
+	var shape := Vector2.ONE if visual.clip == MOTION.Clip.CAST_RELEASE else actor_motion.shape
+	ART.draw_actor(self, row, int(visual.pose), float(visual.facing), get_impact_height(), _hurt_remaining > 0, _art_alpha(), shape, actor_motion.phase, actor_motion.weight, visual.clip, float(visual.progress))
 
 func begin_ember_cast(ember: EMBER) -> void:
 	_lock_cast_facing()

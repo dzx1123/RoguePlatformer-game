@@ -12,7 +12,7 @@
 
 ## 开发入口
 
-标题页右下角的「第二章测试」每次直接进入第 21 房。测试会话的检查点仅在内存中保存，战斗失败可在本次会话重试。若已保存正式进度，返回标题后可通过「继续旅程」恢复。
+标题页右下角的「第二章测试」直接进入第 21 房，旁边的「选房」可直接进入样板房或后段战斗。测试会话的检查点仅在内存中保存，战斗失败可在本次会话重试。若已保存正式进度，返回标题后可通过「继续旅程」恢复。
 
 ## UI
 
@@ -22,4 +22,4 @@
 
 `chapter2_campaign_smoke` 覆盖真实场景切换、跨章状态继承、入场后移动、JSON 检查点重建、困难敌人生命倍率、正式路线重试限制、死亡扣命后重开第一章和整局结算。`campaign_continue_migration_smoke` 覆盖共用继续档、旧档迁移和损坏恢复。
 
-2026-09-18 的跨章原型曾以 `build/campaign-connected/EmberForge.exe` 和导出 PCK 验证，HUD 留档见 `test_output/chapter2_campaign_hud.png`。测试使用快速击败首领。四十房人工连玩，以及应用在写入终态与局外结算之间被强制关闭后的恢复，仍待验证。
+2026-09-18 的跨章原型曾以 `build/campaign-connected/EmberForge.exe` 和导出 PCK 验证，HUD 留档见 `test_output/chapter2_campaign_hud.png`。测试使用快速击败首领。进程在写入终态与局外入账之间中断后的补记、重复入账和写入失败重试由 `settlement_recovery_smoke` 覆盖。四十房人工连玩仍待验证。

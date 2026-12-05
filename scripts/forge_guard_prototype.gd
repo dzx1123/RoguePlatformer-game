@@ -12,6 +12,9 @@ const CHARGE_CONTACT_REACH := Vector2(40.0, 44.0)
 const WINDUP_DURATION := 0.8
 const CHARGE_DURATION := 0.4
 const RECOVERY_DURATION := 1.1
+const SET_POSE_DURATION := 0.21
+const BRAKE_POSE_DURATION := 0.16
+const RESET_POSE_DURATION := 0.22
 
 func get_charge_warning_rect() -> Rect2:
 	var endpoint := clampf(position.x + charge_facing * CHARGE_SPEED * CHARGE_DURATION, lane_left, lane_right)
@@ -47,7 +50,7 @@ func _physics_process(delta: float) -> void:
 					_begin_recovery()
 				elif state_time <= 0:
 					charge_state = ChargeState.CHARGE
-					sound_requested.emit(&"goblin_attack", is_boss())
+					sound_requested.emit(&"forge_charge", is_boss())
 					state_time = CHARGE_DURATION
 					hit_this_charge = false
 			ChargeState.CHARGE:
@@ -77,13 +80,19 @@ func _visual_state() -> Dictionary:
 		return _action_visual(3, MOTION.Clip.IDLE, 0.0, charge_facing)
 	match charge_state:
 		ChargeState.WINDUP:
-			return _action_visual(1, MOTION.Clip.SHIELD_LIFT, 1.0 - state_time / WINDUP_DURATION, charge_facing)
+			var elapsed := WINDUP_DURATION - state_time
+			if elapsed < SET_POSE_DURATION:
+				return _action_visual(0, MOTION.Clip.SHIELD_SET, elapsed / SET_POSE_DURATION, charge_facing)
+			return _action_visual(1, MOTION.Clip.SHIELD_LIFT, inverse_lerp(SET_POSE_DURATION, WINDUP_DURATION, elapsed), charge_facing)
 		ChargeState.CHARGE:
 			return _action_visual(2, MOTION.Clip.SHIELD_DRIVE, 1.0 - state_time / CHARGE_DURATION, charge_facing)
 		ChargeState.RECOVER:
 			var elapsed := RECOVERY_DURATION - state_time
-			var pose := 2 if elapsed < 0.14 else 0
-			return _action_visual(pose, MOTION.Clip.SHIELD_BRAKE, elapsed / 0.36, charge_facing)
+			if elapsed < BRAKE_POSE_DURATION:
+				return _action_visual(2, MOTION.Clip.SHIELD_BRAKE, elapsed / BRAKE_POSE_DURATION, charge_facing)
+			if elapsed < BRAKE_POSE_DURATION + RESET_POSE_DURATION:
+				return _action_visual(0, MOTION.Clip.SHIELD_RESET, (elapsed - BRAKE_POSE_DURATION) / RESET_POSE_DURATION, charge_facing)
+			return _action_visual(0, MOTION.Clip.IDLE, 0.0, charge_facing)
 	return _action_visual(0, MOTION.Clip.IDLE, 0.0, _art_facing())
 
 func _draw() -> void:

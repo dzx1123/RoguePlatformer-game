@@ -65,6 +65,10 @@ func can_resume() -> bool:
 	return has_snapshot() and not bool(_snapshot.get("completed", false))
 
 
+static func new_settlement_id() -> String:
+	return Crypto.new().generate_random_bytes(16).hex_encode()
+
+
 func _is_valid_snapshot(data: Dictionary) -> bool:
 	match data.get("chapter", 1):
 		1, 1.0:

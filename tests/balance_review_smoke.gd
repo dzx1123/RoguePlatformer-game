@@ -17,6 +17,11 @@ func _initialize() -> void:
 		history.append(_make_run("twin_blades", false, 26.0, false, [], ""))
 	for _index in range(4):
 		history.append(_make_run("star_greatsword", false, 26.0, false, [], ""))
+	for index in range(8):
+		history[index].rooms.append_array([
+			{"room_id": "forge_25", "room_title": "炉口试炼", "encounter": "余烬铸庭", "elapsed_seconds": 18.0},
+			{"room_id": "forge_36", "room_title": "停炉栈道", "encounter": "余烬铸庭", "elapsed_seconds": 48.0},
+		])
 
 	var review: Dictionary = BalanceReview.build(history, "test-balance")
 	if not bool(review.get("sample_ready", false)):
@@ -33,6 +38,9 @@ func _initialize() -> void:
 		return
 	if not _has_status(review.get("room_review", []) as Array, "challenge", "slow_and_deadly"):
 		_fail("Balance review did not flag the slow and deadly room type")
+		return
+	if not _has_status(review.room_review, "forge_25", "healthy") or not _has_status(review.room_review, "forge_36", "slow"):
+		_fail("Balance review did not separate the forge room results")
 		return
 	if (review.get("recommendations", []) as Array).is_empty():
 		_fail("Balance review did not produce review actions")

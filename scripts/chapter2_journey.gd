@@ -2,6 +2,8 @@ extends "res://scripts/chapter2_full_slice.gd"
 
 const CHECKPOINT := preload("res://scripts/chapter2_continue_store.gd")
 const ROUTE_HINT_DURATION := 7.0
+const REWARD_KEYS := [KEY_1, KEY_2, KEY_3]
+const MARKED_UPPER_ROUTES: Array[StringName] = [&"cross_bridge", &"ember_pass", &"walkway", &"antechamber"]
 const REWARD_PORTAL_CONTEXT := {
 	&"ritual": ["选择冷却仪式", "仪式"],
 	&"toll": ["查看铸火代价", "交易"],
@@ -22,6 +24,8 @@ var campaign: Dictionary = {}
 var campaign_runtime: Dictionary = {}
 var resolving_campaign := false
 var campaign_hud: CanvasLayer
+var wave_status_panel: Panel
+var wave_status_label: Label
 var campaign_presenter: RunHUDPresenter
 var campaign_pause: Control
 var chapter_menu: Node
@@ -70,6 +74,7 @@ func _open_choice(kind: StringName) -> void:
 		offered = reward_cards.duplicate(true)
 	else:
 		reward_cards = _event_reward_cards(kind)
+	_record_room_upgrade_offers(kind)
 	reward_view._flow_state.transition_to(RunFlowState.Phase.SHOP if kind == &"shop" else (RunFlowState.Phase.UPGRADE if kind in [&"upgrade", &"rare"] else RunFlowState.Phase.EVENT))
 	reward_view._upgrade_title.text = "选择一项强化" if kind == &"upgrade" else _choice_title(kind)
 	if kind == &"rare" and offered.is_empty():
@@ -95,19 +100,35 @@ func _open_choice(kind: StringName) -> void:
 			footer = "%d 金币" % card.cost
 		elif kind not in [&"upgrade", &"rare"] or (kind == &"rare" and offered.is_empty()):
 			footer = ""
-		button.get_node("CardFooter").add_theme_font_size_override("font_size", ui.CAPTION)
 		var cost := button.get_node("CardCost") as Label
 		cost.text = unavailable_reason if button.disabled else str(card.get("cost_text", ""))
 		reward_view._set_upgrade_card_content(button, str(index + 1), str(card.get("rarity_name", "事件")), str(card.name), str(card.description), footer)
 		reward_view._style_upgrade_card(button, card)
-		button.get_node("CardBadge").visible = kind == &"shop"
-		if kind == &"shop":
-			button.get_node("CardFooter").add_theme_font_size_override("font_size", ui.HEADLINE)
-			button.get_node("CardBadge").add_theme_stylebox_override("panel", ui.surface(ui.BG_DEEP, ui.STROKE_QUIET if button.disabled else Color(ui.ACCENT_GOLD, 0.45), ui.CHIP_RADIUS))
 	reward_view._upgrade_overlay.show()
 	_refresh_reward_choice_prompts()
 	reward_view._play_upgrade_overlay_intro()
 	reward_view.focus_choice()
+
+func _record_room_upgrade_offers(kind: StringName) -> void:
+	if campaign.is_empty():
+		return
+	var upgrades: Array[Dictionary] = []
+	match kind:
+		&"upgrade":
+			upgrades = reward_cards
+		&"toll", &"rare", &"shop":
+			upgrades = offered
+		&"supply":
+			if reward_cards[1].id == "vitality_rune":
+				upgrades = [reward_cards[1]]
+	campaign_runtime.telemetry.record_upgrade_offers(upgrades, player.get_weapon_id())
+
+func _grant_room_upgrade(id: StringName) -> bool:
+	if not super._grant_room_upgrade(id):
+		return false
+	if not campaign.is_empty():
+		campaign_runtime.telemetry.record_upgrade_choice(id, player.get_weapon_id())
+	return true
 
 
 func _event_reward_cards(kind: StringName) -> Array[Dictionary]:
@@ -170,25 +191,38 @@ func _refresh_reward_choice_prompts() -> void:
 		return
 	var shortcuts := PackedStringArray(["X", "Y", "B"] if using_controller else ["1", "2", "3"]).slice(0, reward_cards.size())
 	var offered_shortcuts := PackedStringArray()
+	var exit_keys: Array[int] = []
+	if choice_kind == &"shop" and not using_controller:
+		exit_keys = input_settings.get_binding_codes("interact")
+	var has_available_card := false
 	for index in reward_cards.size():
 		var label := reward_view._upgrade_buttons[index].get_node("CardRarity") as Label
 		var rarity: String = reward_cards[index].get("rarity_name", "")
 		label.text = rarity
 		if _reward_card_unavailable_reason(reward_cards[index]).is_empty():
+			has_available_card = true
+			if exit_keys.has(REWARD_KEYS[index]):
+				continue
 			offered_shortcuts.append(shortcuts[index])
 			label.text = "[%s]" % shortcuts[index] if rarity.is_empty() else "[%s]  %s" % [shortcuts[index], rarity]
-	reward_view._upgrade_hint.text = ("A 确认 · %s 直选" if using_controller else "点击卡片或按 %s 选择") % " / ".join(offered_shortcuts)
+	var hint := ""
+	if not offered_shortcuts.is_empty():
+		hint = ("A 确认 · %s 直选" if using_controller else "点击卡片或按 %s 选择") % " / ".join(offered_shortcuts)
+	elif has_available_card:
+		hint = "点击商品或用方向键选择"
 	if choice_kind == &"shop":
 		reward_view.set_shop_exit_prompt(input_settings.get_action_prompt(&"interact", using_controller))
-		var hint := "当前商品均无法购买" if offered_shortcuts.is_empty() else reward_view._upgrade_hint.text
-		reward_view._upgrade_hint.text = "金币 %d · %s" % [gold, hint]
+		if not has_available_card:
+			hint = "当前商品均无法购买"
+		hint = "金币 %d · %s" % [gold, hint]
+	reward_view._upgrade_hint.text = hint
 
 
 func _select_reward_card(index: int) -> void:
 	if not ritual_open or paused or index < 0 or index >= reward_cards.size():
 		return
 	var card := reward_cards[index]
-	if not str(card.get("unavailable_reason", "")).is_empty():
+	if not _reward_card_unavailable_reason(card).is_empty():
 		return
 	if is_instance_valid(portal_sound):
 		portal_sound.play_ui()
@@ -202,7 +236,7 @@ func _select_reward_card(index: int) -> void:
 		else:
 			reward_feedback.present(&"relic", "遗物共鸣", last_reward, str(card.description), ui.ACCENT_MOON)
 	elif choice_kind == &"upgrade":
-		if not _can_claim(choice_kind) or not player.apply_run_upgrade(card.id):
+		if not _can_claim(choice_kind) or not _grant_room_upgrade(card.id):
 			return
 		claimed[rooms[room_index].id] = true
 		last_reward = "已获得「%s」" % card.name
@@ -210,9 +244,13 @@ func _select_reward_card(index: int) -> void:
 		_close_choice()
 		_advance_room()
 	else:
+		var purchase := choice_kind == &"shop"
 		_select_option(index)
 		if not ritual_open and is_instance_valid(reward_feedback):
-			reward_feedback.present(&"event", "选择完成", last_reward, "", ui.ACCENT_MOON)
+			if purchase:
+				reward_feedback.present(&"shop", "冷却水庭", last_reward, str(card.description), ui.ACCENT_GOLD)
+			else:
+				reward_feedback.present(&"event", "选择完成", last_reward, "", ui.ACCENT_MOON)
 
 func _leave_shop() -> void:
 	if ritual_open and not paused and choice_kind == &"shop":
@@ -256,7 +294,7 @@ func _ready() -> void:
 		var telemetry := RunTelemetry.new()
 		telemetry.load_data()
 		if not telemetry.tracks_seed(int(campaign.seed)):
-			telemetry.begin_run(int(campaign.seed), ["简单", "中等", "困难"][int(campaign.difficulty)], StringName(saved_room.weapon_id))
+			telemetry.begin_run(int(campaign.seed), CombatBudget.difficulty_name(int(campaign.difficulty)), StringName(saved_room.weapon_id))
 		campaign_runtime = {"progression": progression, "telemetry": telemetry, "save_enabled": persistence_enabled}
 	super._ready()
 	if can_restore:
@@ -302,7 +340,7 @@ func _create_return_ui() -> void:
 	add_child(layer)
 	layer.add_child(return_panel)
 	var button := Button.new()
-	button.text = "返回主菜单（保留检查点）"
+	button.text = "保存失败 · 重试结算"
 	button.custom_minimum_size = Vector2(300, 42)
 	button.pressed.connect(return_to_menu)
 	return_panel.add_child(button)
@@ -348,6 +386,9 @@ func _save_checkpoint() -> void:
 	if restoring or not journey_ready or player.is_dead():
 		return
 	checkpoint = _snapshot()
+	_write_checkpoint()
+
+func _write_checkpoint() -> void:
 	save_error = checkpoint_store.save_snapshot(checkpoint)
 	if save_error != OK:
 		last_reward = "检查点保存失败，请勿退出；错误码 %d" % save_error
@@ -369,9 +410,10 @@ func _load_layout(index: int, carry_health: bool = false) -> void:
 
 func _advance_room() -> void:
 	super._advance_room()
-	_save_checkpoint()
-	if route_complete and not campaign.is_empty() and save_error == OK:
+	if route_complete and not campaign.is_empty():
 		_resolve_campaign(true)
+	else:
+		_save_checkpoint()
 
 func choose_final_option(index: int) -> bool:
 	if choice_kind == &"supply" and index == 0 and _supply_recovery() == 0:
@@ -379,7 +421,8 @@ func choose_final_option(index: int) -> bool:
 	var was_branch := choice_kind == &"branch"
 	var selected := super.choose_final_option(index)
 	if selected and was_branch:
-		_save_checkpoint()
+		checkpoint.branches = branch_choices.duplicate(true)
+		_write_checkpoint()
 		_queue_route_hint()
 	return selected
 
@@ -388,7 +431,9 @@ func try_exit() -> bool:
 	var result := super.try_exit()
 	if result and not had_chest and claimed.has(&"chain_chest"):
 		portal_sound.play_chest()
-		_save_checkpoint()
+		checkpoint.claimed["chain_chest"] = true
+		checkpoint.gold = int(checkpoint.gold) + CHEST_GOLD
+		_write_checkpoint()
 	return result
 
 func _on_player_died() -> void:
@@ -420,18 +465,25 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	super._unhandled_key_input(event)
 
+func _input(event: InputEvent) -> void:
+	super._input(event)
+	if ritual_open and not paused and choice_kind == &"shop" and event.is_action_pressed(&"interact") and not event.is_echo():
+		get_viewport().set_input_as_handled()
+		_leave_shop()
+
 func _unhandled_input(event: InputEvent) -> void:
+	if save_error != OK and not campaign.is_empty() and (route_complete or player.is_dead()) and event.is_action_pressed(&"interact") and not event.is_echo():
+		return_to_menu()
+		get_viewport().set_input_as_handled()
+		return
 	if ritual_open and not paused:
 		var index := -1
 		if event is InputEventKey and event.pressed and not event.echo:
-			index = [KEY_1, KEY_2, KEY_3].find(event.keycode)
+			index = REWARD_KEYS.find(event.keycode)
 		elif event is InputEventJoypadButton and event.pressed:
 			index = [JOY_BUTTON_X, JOY_BUTTON_Y, JOY_BUTTON_B].find(event.button_index)
 		if index >= 0:
 			_select_reward_card(index)
-			get_viewport().set_input_as_handled()
-		elif choice_kind == &"shop" and event.is_action_pressed(&"interact"):
-			_leave_shop()
 			get_viewport().set_input_as_handled()
 		return
 	if event is InputEventJoypadButton and event.is_action_pressed(&"pause"):
@@ -536,11 +588,13 @@ func _sync_room_portal() -> void:
 
 func _spawn_enemy(spec: Dictionary) -> void:
 	super._spawn_enemy(spec)
+	var enemy: RogueEnemy = encounter.back()
+	if enemy is BOSS:
+		enemy.show_world_health_bar = false
 	if is_instance_valid(portal_sound):
-		_connect_enemy_audio(encounter.back())
+		_connect_enemy_audio(enemy)
 	if campaign.is_empty():
 		return
-	var enemy: RogueEnemy = encounter.back()
 	var profile := CombatBudget.create_profile(int(campaign.difficulty), 19, CombatBudget.NORMAL)
 	enemy._max_health = maxi(1, roundi(enemy.get_max_health() * float(profile.health_multiplier)))
 	enemy._current_health = enemy._max_health
@@ -592,16 +646,21 @@ func _resolve_campaign(victory: bool) -> void:
 	resolving_campaign = true
 	player.set_input_enabled(false)
 	# Persist a terminal checkpoint before returning to the shared run settlement.
-	var data := _snapshot()
-	var terminal := data.duplicate(true)
+	var terminal := _snapshot()
 	terminal.health = maxi(1, int(terminal.health))
 	terminal.completed = true
+	terminal.settlement_outcome = "victory" if victory else "defeat"
+	terminal.settlement_cause = "victory" if victory else str(player.get_last_death_reason())
+	terminal.settlement_id = CampaignContinueStore.new_settlement_id()
 	save_error = checkpoint_store.save_snapshot(terminal)
 	if save_error != OK:
 		resolving_campaign = false
-		last_reward = "整局状态保存失败，请重试返回菜单"
+		last_reward = "整局状态保存失败，请重试结算"
+		return_panel.show()
+		(return_panel.get_child(0) as Button).grab_focus()
 		return
-	get_tree().set_meta(&"campaign_result", {"data": data, "runtime": campaign_runtime, "path": save_path, "victory": victory, "cause": str(player.get_last_death_reason())})
+	return_panel.hide()
+	get_tree().set_meta(&"campaign_result", {"data": terminal, "runtime": campaign_runtime, "path": save_path, "victory": victory, "cause": terminal.settlement_cause})
 	get_tree().call_deferred("change_scene_to_file", "res://scenes/Main.tscn")
 
 func return_to_menu() -> void:
@@ -639,14 +698,15 @@ func _completion_text() -> String:
 
 func _draw() -> void:
 	super._draw()
-	if rooms[room_index].layout == &"ember_pass" and is_instance_valid(route_hint_panel) and route_hint_panel.visible:
-		_draw_ember_pass_steps()
+	var layout: StringName = rooms[room_index].layout
+	if layout in MARKED_UPPER_ROUTES and is_instance_valid(route_hint_panel) and route_hint_panel.visible:
+		_draw_upper_route_steps()
 	if route_complete:
 		draw_rect(Rect2(300, 355, 680, 75), Color("#19212b"))
 		draw_string(ThemeDB.fallback_font, Vector2(330, 390), "正式旅程可从标题页继续", HORIZONTAL_ALIGNMENT_LEFT, -1, 18)
 
-func _draw_ember_pass_steps() -> void:
-	# Mark the three ascents and the final drop on the walkable platforms.
+func _draw_upper_route_steps() -> void:
+	# Mark the ascents and the final drop to the caster's platform.
 	for index in range(1, platforms.size()):
 		var platform: Rect2 = platforms[index]
 		var point := platform.position + Vector2(32, 16)
@@ -670,11 +730,14 @@ func _create_campaign_hud() -> void:
 	campaign_presenter = RunHUDPresenter.new()
 	campaign_presenter.bind(campaign_hud)
 	campaign_presenter.apply_accessibility(input_settings.get_large_text_enabled(), input_settings.get_high_contrast_enabled(), input_settings.get_color_blind_enabled(), input_settings.get_hud_scale_factor())
+	wave_status_panel = RunHUDBuilder._panel(campaign_hud, "WaveStatus", Rect2(24, 90, 248, 32), MoonUI.ACCENT_GOLD)
+	wave_status_label = RunHUDBuilder._label(wave_status_panel, "Text", Rect2(12, 0, 224, 32), MoonUI.CAPTION, MoonUI.TEXT_PRIMARY)
+	wave_status_panel.hide()
 	route_hint_panel = RunHUDBuilder._panel(campaign_hud, "RouteHint", Rect2(944, 22, 310, 56), MoonUI.ACCENT_MOON)
 	route_hint_panel.pivot_offset = Vector2(route_hint_panel.size.x, 0)
 	route_hint_label = RunHUDBuilder._label(route_hint_panel, "Hint", Rect2(12, 3, 286, 50), MoonUI.CAPTION, MoonUI.TEXT_PRIMARY)
 	route_hint_panel.hide()
-	_apply_route_hint_accessibility()
+	_apply_encounter_hints_accessibility()
 	if campaign.is_empty():
 		# Development availability is local to this scene, never persisted as unlocks.
 		var preview_progression := ProgressionStore.new()
@@ -688,10 +751,39 @@ func _create_campaign_hud() -> void:
 	campaign_pause = chapter_menu._pause_overlay
 	return_panel.hide()
 
-func _apply_route_hint_accessibility() -> void:
-	route_hint_panel.scale = Vector2.ONE * input_settings.get_hud_scale_factor()
-	route_hint_panel.add_theme_stylebox_override("panel", RunHUDBuilder.panel_style(MoonUI.ACCENT_MOON, input_settings.get_high_contrast_enabled()))
-	route_hint_label.add_theme_font_size_override("font_size", MoonUI.CAPTION + (2 if input_settings.get_large_text_enabled() else 0))
+func _apply_encounter_hints_accessibility() -> void:
+	var scale_factor: float = input_settings.get_hud_scale_factor()
+	var high_contrast: bool = input_settings.get_high_contrast_enabled()
+	var font_size := MoonUI.CAPTION + (2 if input_settings.get_large_text_enabled() else 0)
+	route_hint_panel.scale = Vector2.ONE * scale_factor
+	route_hint_panel.add_theme_stylebox_override("panel", RunHUDBuilder.panel_style(MoonUI.ACCENT_MOON, high_contrast))
+	route_hint_label.add_theme_font_size_override("font_size", font_size)
+	wave_status_panel.scale = Vector2.ONE * scale_factor
+	wave_status_panel.add_theme_stylebox_override("panel", RunHUDBuilder.panel_style(MoonUI.ACCENT_GOLD, high_contrast))
+	wave_status_label.add_theme_font_size_override("font_size", font_size)
+
+func _update_wave_status() -> void:
+	var room := rooms[room_index]
+	var wave_count: int = room.get("waves", []).size()
+	if wave_count == 0 or (room.goal == &"trial" and not trial_active) or paused or ritual_open or route_complete or player.is_dead():
+		wave_status_panel.hide()
+		return
+	var initial_wave := 0 if room.goal == &"trial" else 1
+	var total := wave_count + initial_wave
+	var living := 0
+	for enemy in living_enemies():
+		if enemy.get_current_health() > 0:
+			living += 1
+	if living == 0 and not _waves_pending():
+		wave_status_panel.hide()
+		return
+	var coming := living == 0
+	var current := mini(total, next_wave + initial_wave + int(coming))
+	var status := "等待增援" if coming else "剩余 %d 名" % living
+	if coming and wave_delay == 0.0 and not _spawn_points_clear():
+		status = "离开增援落点"
+	wave_status_label.text = "第 %d/%d 波 · %s" % [current, total, status]
+	wave_status_panel.show()
 
 func _queue_route_hint() -> void:
 	if not is_instance_valid(route_hint_panel):
@@ -716,7 +808,7 @@ func _update_route_hint(delta: float) -> void:
 	var show_hint := can_show and _route_hint_remaining > 0.0
 	if route_hint_panel.visible != show_hint:
 		route_hint_panel.visible = show_hint
-		if rooms[room_index].layout == &"ember_pass":
+		if rooms[room_index].layout in MARKED_UPPER_ROUTES:
 			queue_redraw()
 
 func _toggle_pause() -> void:
@@ -738,10 +830,12 @@ func _toggle_pause() -> void:
 	if is_instance_valid(chapter_menu):
 		chapter_menu.show_pause(paused)
 	if not paused and ritual_open and is_instance_valid(reward_view):
+		reward_view.apply_accessibility()
 		reward_view.focus_choice(_reward_focus_before_pause)
 		_reward_focus_before_pause = null
 	campaign_presenter.set_obscured(paused or ritual_open)
 	_update_route_hint(0.0)
+	_update_wave_status()
 
 func _process(delta: float) -> void:
 	if campaign_presenter == null:
@@ -750,7 +844,7 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed(&"cycle_weapon"):
 		_cycle_journey_weapon()
 	campaign_presenter.update_health(player.get_current_health(), player.get_max_health(), player.get_reduced_effects_enabled())
-	campaign_presenter.update_lives(int(campaign.get("lives", 3)), 3, ["简单", "普通", "困难"][int(campaign.get("difficulty", 1))])
+	campaign_presenter.update_lives(int(campaign.get("lives", 3)), 3, CombatBudget.difficulty_name(int(campaign.get("difficulty", 1))))
 	campaign_presenter.update_economy(gold)
 	campaign_presenter.update_room(true, route_complete, int(campaign.get("run_number", 1)), 21 + room_index, 40, "第二章", "余烬铸庭", rooms[room_index].title)
 	campaign_presenter.update_equipment(player, campaign_runtime.progression)
@@ -763,6 +857,7 @@ func _process(delta: float) -> void:
 		last_campaign_status = last_reward
 	campaign_presenter.set_obscured(paused or ritual_open)
 	_update_route_hint(delta)
+	_update_wave_status()
 
 func _update_shared_music_state() -> void:
 	if not is_instance_valid(portal_sound):
@@ -784,10 +879,13 @@ func _cycle_journey_weapon() -> void:
 	player.request_weapon_switch(available[posmod(index + 1, available.size())])
 
 func _on_journey_weapon_changed(weapon_id: StringName, _weapon_name: String, _skill_name: String) -> void:
-	if restoring or not journey_ready:
+	if restoring or not journey_ready or str(checkpoint.get("weapon_id", "")) == str(weapon_id):
 		return
 	if not campaign.is_empty():
 		campaign_runtime.progression.select_weapon(weapon_id)
 		if persistence_enabled:
 			campaign_runtime.progression.save_progress()
-	_save_checkpoint()
+	# The room is replayed from its entrance after Continue. Preserve its entry
+	# health and shards so respawned enemies cannot pay out twice.
+	checkpoint.weapon_id = str(weapon_id)
+	_write_checkpoint()

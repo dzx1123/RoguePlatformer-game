@@ -68,10 +68,12 @@ func start_journey() -> Node:
 	return scene
 
 func clear_encounter(scene: Node, avoid_impacts: bool = false) -> bool:
+	var room: int = scene.room_index + 21
+	var weapon: StringName = scene.player.get_weapon_id()
 	for frame in range(6000):
 		release_inputs()
-		if scene.player.is_dead():
-			push_error("Room %d / %s: player died" % [scene.room_index + 21, scene.player.get_weapon_id()])
+		if not is_instance_valid(scene) or scene.player.is_dead():
+			push_error("Room %d / %s: player died" % [room, weapon])
 			return false
 		var enemies: Array = scene.living_enemies()
 		if "diagnose" in OS.get_cmdline_user_args() and frame % 600 == 0:
@@ -119,7 +121,7 @@ func clear_encounter(scene: Node, avoid_impacts: bool = false) -> bool:
 		await physics_frame
 		await physics_frame
 	release_inputs()
-	push_error("Room %d / %s: combat timed out" % [scene.room_index + 21, scene.player.get_weapon_id()])
+	push_error("Room %d / %s: combat timed out" % [room, weapon])
 	return false
 
 func play_continuous_sample(scene: Node, weapon: StringName) -> bool:
@@ -205,7 +207,7 @@ func take_upper_route(scene: Node, last_platform: int = -1, last_x: float = INF)
 	return is_inf(last_x) or await walk_to_x(player, last_x)
 
 func walk_to_x(player: RoguePlayer, target: float) -> bool:
-	for frame in range(120):
+	for frame in range(360):
 		release_inputs()
 		if player.is_dead():
 			return false
@@ -221,7 +223,7 @@ func enter_portal(scene: Node) -> int:
 	await physics_frame
 	for frame in range(450):
 		release_inputs()
-		if scene.player.is_dead():
+		if not is_instance_valid(scene) or scene.player.is_dead():
 			return -1
 		if is_instance_valid(scene.room_portal) and scene.room_portal.is_in_range(scene.player.global_position):
 			var health: int = scene.player.get_current_health()

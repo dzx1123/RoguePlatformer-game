@@ -120,6 +120,7 @@ func run_test() -> void:
 	await frames(12)
 	check(counts.get(&"skill", 0) == 0, "Disabled input retained queued skill")
 	# Landing buffer, tested with air jumps exhausted to avoid consuming one.
+	await check_room_entry()
 	await reset(WeaponCatalog.SWORD)
 	player.extra_jumps = 0
 	player.position.y = 450
@@ -169,9 +170,19 @@ func run_test() -> void:
 		check(player.velocity.x < 0, "%s: reversal did not change travel direction within 150 ms" % weapon)
 		var turn_contact_frame := 0 if weapon == WeaponCatalog.SWORD else 6
 		check(player._visual_state == RoguePlayer.VisualState.TURN, "%s: reversal missed the pivot" % weapon)
+		var previous_head := player._pose_head_position(player.hero_sprite) + player.global_position
+		var previous_facing := player.hero_sprite.flip_h
+		var checked_flip := false
 		while player._visual_state == RoguePlayer.VisualState.TURN:
 			check(is_equal_approx(player._run_cycle, float(turn_contact_frame)), "%s: walk phase advanced during the planted turn" % weapon)
 			await physics_frame
+			var head := player._pose_head_position(player.hero_sprite) + player.global_position
+			if player.hero_sprite.flip_h != previous_facing:
+				check(head.distance_to(previous_head) < 15.0, "%s: head jumped across the collision body on the mirrored frame" % weapon)
+				checked_flip = true
+			previous_facing = player.hero_sprite.flip_h
+			previous_head = head
+		check(checked_flip, "%s: pivot never showed the next direction" % weapon)
 		check(player._visual_state == RoguePlayer.VisualState.RUN and player.hero_sprite.texture == player._run_texture(turn_contact_frame), "%s: turn did not resume at its planted run frame" % weapon)
 		check(not player._pose_transition.visible, "%s: pivot exit overlaid an outgoing player pose" % weapon)
 		Input.action_release(&"move_left")
@@ -182,6 +193,27 @@ func run_test() -> void:
 		push_error(failure)
 	print("player_action_rhythm_smoke: ", "PASS" if failures.is_empty() else "FAIL")
 	quit(0 if failures.is_empty() else 1)
+
+
+func check_room_entry() -> void:
+	for action in [&"jump", &"dash"]:
+		await reset(WeaponCatalog.SWORD)
+		player.enter_room(Vector2(400, 470), 0)
+		var origin := player.position.x
+		Input.action_press(&"move_right")
+		while player._arrival_remaining > 0.09:
+			await physics_frame
+		check(is_equal_approx(origin, player.position.x) and counts.get(action, 0) == 0, "Room entry let the player act before spawning")
+		await press(action)
+		await frames(9)
+		check(counts.get(action, 0) == 1 and player.position.x > origin, "Room entry swallowed a late %s" % action)
+		check(player._hurt_invulnerability_remaining > 1.8, "Faster entry lost the original spawn protection")
+		Input.action_release(&"move_right")
+	await reset(WeaponCatalog.SWORD)
+	player.enter_room(Vector2(400, 470), 0)
+	await press(&"jump")
+	await frames(38)
+	check(counts.get(&"jump", 0) == 0, "Room entry kept an expired jump request")
 
 
 func check_dash(weapon: StringName) -> void:

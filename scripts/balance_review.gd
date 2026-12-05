@@ -52,8 +52,13 @@ static func build(history: Array[Dictionary], version: String) -> Dictionary:
 				continue
 			var room: Dictionary = room_value as Dictionary
 			var encounter_key: String = String(room.get("encounter", "unknown"))
+			var room_id := str(room.get("room_id", ""))
+			if room_id.begins_with("forge_"):
+				# The forge has a fixed route. Compare each room with its own history.
+				encounter_key = room_id
 			var room_entry: Dictionary = room_stats.get(encounter_key, {
 				"rooms": 0, "seconds": 0.0, "damage": 0, "deaths": 0,
+				"title": str(room.get("room_title", encounter_key)) if encounter_key == room_id else encounter_key,
 			}) as Dictionary
 			room_entry["rooms"] = int(room_entry.get("rooms", 0)) + 1
 			room_entry["seconds"] = float(room_entry.get("seconds", 0.0)) + float(room.get("elapsed_seconds", 0.0))
@@ -177,7 +182,7 @@ static func _review_rooms(stats: Dictionary, recommendations: Array[Dictionary])
 		elif death_rate > HIGH_ROOM_DEATH_RATE:
 			status = "deadly"
 			action = "reduce_damage_or_improve_telegraph"
-		var review := {"id": String(room_key), "samples": samples, "average_seconds": average_seconds, "average_damage": average_damage, "death_rate": death_rate, "status": status, "action": action}
+		var review := {"id": String(room_key), "title": entry.title, "samples": samples, "average_seconds": average_seconds, "average_damage": average_damage, "death_rate": death_rate, "status": status, "action": action}
 		result.append(review)
 		if action != "monitor":
 			recommendations.append({"category": "room", "id": String(room_key), "signal": status, "action": action})

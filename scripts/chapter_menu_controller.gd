@@ -75,7 +75,7 @@ func _on_reduced_effects_toggled(enabled: bool) -> void:
 
 func _apply_accessibility_presentation() -> void:
 	journey.campaign_presenter.apply_accessibility(_settings.get_large_text_enabled(), _settings.get_high_contrast_enabled(), _settings.get_color_blind_enabled(), _settings.get_hud_scale_factor())
-	journey._apply_route_hint_accessibility()
+	journey._apply_encounter_hints_accessibility()
 
 func _fit_to_viewport() -> void:
 	var size := get_viewport().get_visible_rect().size

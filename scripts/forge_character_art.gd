@@ -17,6 +17,7 @@ const SOLE_CENTER := [
 	[0.50, 0.49, 0.48, 0.50],
 	[0.50, 0.49, 0.31, 0.50],
 ]
+const OVERSEER_SHOULDERS: Array[Vector2] = [Vector2(0.27, 0.32), Vector2(0.35, 0.37), Vector2(0.40, 0.25)]
 # The wide hit poses cross the atlas's nominal quarter-width cells. These
 # rectangles include their complete props; adjacent silhouettes have masks below.
 const CELLS := [
@@ -65,11 +66,20 @@ static func _extract_frame(image: Image, row: int, column: int, cell: Rect2i) ->
 		Vector2i(1, 3):
 			_clear_atlas_rect(frame, cell, Rect2i(935, 477, 82, 77))
 			_clear_atlas_rect(frame, cell, Rect2i(935, 554, 59, 14))
+		Vector2i(2, 2):
+			_clear_atlas_rect(frame, cell, Rect2i(607, 699, 23, 118))
 		Vector2i(3, 2):
 			_clear_atlas_rect(frame, cell, Rect2i(928, 1082, 94, 156))
+			_clear_atlas_rect(frame, cell, Rect2i(1011, 1074, 11, 8))
 		Vector2i(3, 3):
 			_clear_atlas_rect(frame, cell, Rect2i(931, 990, 87, 92))
-	return frame.get_region(frame.get_used_rect())
+	var used_rect := frame.get_used_rect()
+	if row == 0 and column == 2:
+		# Keep the original throw registration when removing the painted orb.
+		# The live projectile replaces it as it leaves the glove.
+		for projectile_pixels: Rect2i in [Rect2i(888, 56, 80, 41), Rect2i(895, 97, 73, 7), Rect2i(902, 104, 66, 8), Rect2i(913, 112, 55, 13), Rect2i(922, 125, 46, 7)]:
+			_clear_atlas_rect(frame, cell, projectile_pixels)
+	return frame.get_region(used_rect)
 
 static func _clear_atlas_rect(frame: Image, cell: Rect2i, atlas_rect: Rect2i) -> void:
 	var cut := cell.intersection(atlas_rect)
@@ -90,7 +100,7 @@ static func caster_release_point(height: float, facing: float) -> Vector2:
 	var point := destination.position + destination.size * uv + MOTION.action_offset(uv, JOINTS[0][2], keys, height, false)
 	return point * Vector2(facing, 1.0)
 
-static func draw_actor(canvas: Node2D, row: int, pose: int, facing: float, height: float, hurt: bool, death_alpha: float = 1.0, motion: Vector2 = Vector2.ONE, gait_phase: float = 0.0, gait_weight: float = 0.0, clip: MOTION.Clip = MOTION.Clip.IDLE, progress: float = 0.0) -> void:
+static func draw_actor(canvas: Node2D, row: int, pose: int, facing: float, height: float, hurt: bool, death_alpha: float = 1.0, motion: Vector2 = Vector2.ONE, gait_phase: float = 0.0, gait_weight: float = 0.0, clip: MOTION.Clip = MOTION.Clip.IDLE, progress: float = 0.0, hammer_angle: float = 0.0) -> void:
 	_load()
 	pose = clampi(pose, 0, 3)
 	var texture := frames[row * 4 + pose]
@@ -99,22 +109,43 @@ static func draw_actor(canvas: Node2D, row: int, pose: int, facing: float, heigh
 		canvas.draw_set_transform(Vector2.ZERO, 0, Vector2(-1, 1))
 	var tint := Color(1.6, 1.6, 1.6, death_alpha) if hurt else Color(1, 1, 1, death_alpha)
 	var walking := gait_weight > 0.001 and pose == 0 and clip == MOTION.Clip.IDLE
-	if walking or clip != MOTION.Clip.IDLE:
+	if walking or clip != MOTION.Clip.IDLE or not is_zero_approx(hammer_angle):
 		var keys := MOTION.sample_clip(clip, progress)
 		var joint: Vector2 = Vector2(0.87, 0.57) if clip == MOTION.Clip.CORE_PULSE else JOINTS[row][mini(pose, 2)]
-		_draw_mesh(canvas, destination, texture, tint, row, height, joint, keys, gait_phase, gait_weight if walking else 0.0)
+		_draw_mesh(canvas, destination, texture, tint, row, height, joint, keys, gait_phase, gait_weight if walking else 0.0, clip, progress, pose, hammer_angle)
 	else:
 		canvas.draw_texture_rect(texture, destination, false, tint)
 	canvas.draw_set_transform(Vector2.ZERO)
 
-static func _draw_mesh(canvas: Node2D, destination: Rect2, texture: Texture2D, tint: Color, row: int, height: float, joint: Vector2, keys: Vector4, cycle: float, weight: float) -> void:
+static func _draw_mesh(canvas: Node2D, destination: Rect2, texture: Texture2D, tint: Color, row: int, height: float, joint: Vector2, keys: Vector4, cycle: float, weight: float, clip: MOTION.Clip, progress: float, pose: int, hammer_angle: float) -> void:
 	var points := PackedVector2Array()
 	var uvs := PackedVector2Array()
 	for y in range(GRID + 1):
 		for x in range(GRID + 1):
 			var uv := Vector2(x, y) / GRID
-			var offset := MOTION.gait_offset(uv, cycle, weight, height, row) if weight > 0.0 else MOTION.action_offset(uv, joint, keys, height, row == 2)
+			var offset := MOTION.gait_offset(uv, cycle, weight, height, row) if weight > 0.0 else MOTION.articulated_offset(uv, joint, keys, height, row, clip, progress)
+			if row == 3 and not is_zero_approx(hammer_angle):
+				offset += _overseer_hammer_offset(pose, uv, destination.size, hammer_angle)
 			points.append(destination.position + uv * destination.size + offset)
 			uvs.append(uv)
 	# Shared vertices keep the atlas connected across the changing silhouettes.
 	RenderingServer.canvas_item_add_triangle_array(canvas.get_canvas_item(), mesh_indices, points, PackedColorArray([tint]), uvs, PackedInt32Array(), PackedFloat32Array(), texture.get_rid())
+
+static func _overseer_hammer_offset(pose: int, uv: Vector2, size: Vector2, angle: float) -> Vector2:
+	# Rotate the gauntlet and hammer as one piece. The shoulder seam blends
+	# into the breastplate and lower vertices remain at their planted soles.
+	var influence: float
+	match pose:
+		0:
+			influence = (1.0 - smoothstep(0.25, 0.45, uv.x)) * smoothstep(0.23, 0.52, uv.y)
+		1:
+			influence = (1.0 - smoothstep(0.31, 0.53, uv.x)) * (1.0 - smoothstep(0.32, 0.56, uv.y))
+		2:
+			influence = smoothstep(0.44, 0.69, uv.x) * (1.0 - smoothstep(0.46, 0.64, uv.y))
+		_:
+			return Vector2.ZERO
+	var relative := (uv - OVERSEER_SHOULDERS[pose]) * size
+	# The lowered key has an extended elbow. Draw it closer to the shoulder
+	# overhead, then extend the forearm into the descent.
+	var reach := lerpf(0.75, 1.0, smoothstep(-1.9, -0.35, angle)) if pose == 2 else 1.0
+	return (relative.rotated(angle) * reach - relative) * influence

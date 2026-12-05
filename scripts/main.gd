@@ -138,7 +138,7 @@ var _hunt_target: RogueEnemy
 var _gold: int = 10
 var _run_shards: int = 0
 var _progression: ProgressionStore
-var _telemetry
+var _telemetry: RunTelemetry
 var _boss_enemy: RogueEnemy
 
 var _reward_view: RewardChoiceView
@@ -158,8 +158,15 @@ var _victory_restart_button: Button
 var _victory_title_button: Button
 var _chapter2_button: Button
 var _chapter2_menu_button: Button
+var _chapter2_room_picker: MenuButton
 const CHAPTER2_STORE := preload("res://scripts/chapter2_continue_store.gd")
 var continue_save_path := RunContinueStore.DEFAULT_SAVE_PATH
+var progress_save_path := ""
+var telemetry_save_path := ""
+var _settlement_retry_required := false
+var _pending_victory := false
+var _settlement_recovered_notice := false
+var _settlement_ticket := ""
 var _campaign_transitioning := false
 var _chapter_transition_pending := false
 var _reward_layer_mode: int = RewardLayerMode.RELIC
@@ -173,7 +180,7 @@ var _continue_button: Button
 var _difficulty_buttons: Array[Button] = []
 var _death_recap
 var _tutorial
-var _continue_store
+var _continue_store: CampaignContinueStore
 var _entry_flow_active: bool = false
 var _enemy_entry_lock_remaining: float = 0.0
 var _entry_tween: Tween
@@ -295,20 +302,26 @@ func _ready() -> void:
 	player.health_changed.connect(_on_player_health_changed)
 	player.damage_received.connect(_on_player_damage_received)
 	player.died.connect(_on_player_died)
-	_progression = ProgressionStore.new()
+	var progress_path := progress_save_path if not progress_save_path.is_empty() else ProgressionStore.DEFAULT_SAVE_PATH
+	var telemetry_path := telemetry_save_path if not telemetry_save_path.is_empty() else RUN_TELEMETRY_SCRIPT.DEFAULT_SAVE_PATH
+	_progression = ProgressionStore.new(progress_path)
 	_continue_store = CONTINUE_STORE_SCRIPT.new(
 		continue_save_path,
 		save_enabled,
 		CHAPTER2_STORE.CHAPTER2_PATH if continue_save_path == RunContinueStore.DEFAULT_SAVE_PATH else ""
 	)
 	_telemetry = RUN_TELEMETRY_SCRIPT.new(
-		RUN_TELEMETRY_SCRIPT.DEFAULT_SAVE_PATH,
+		telemetry_path,
 		save_enabled
 	)
 	if save_enabled:
 		_progression.load_progress()
 		_continue_store.load_snapshot()
-		if _telemetry.load_data() and _telemetry.is_run_active() and not _continue_matches_telemetry():
+		var telemetry_loaded = _telemetry.load_data()
+		# The in-process campaign handoff settles itself. A later launch must finish a sealed file.
+		if not get_tree().has_meta(&"campaign_result"):
+			_recover_pending_settlement()
+		if telemetry_loaded and _telemetry.is_run_active() and not _continue_matches_telemetry():
 			var interrupted_run: Dictionary = _telemetry.get_current_run_snapshot()
 			var interrupted_weapon := StringName(String(
 				interrupted_run.get("ending_weapon_id", WeaponCatalog.SWORD)
@@ -326,6 +339,9 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _settlement_retry_required and Input.is_action_just_pressed(&"interact"):
+		_retry_pending_settlement()
+		return
 	if _chapter_transition_pending and Input.is_action_just_pressed(&"interact"):
 		_start_chapter2_journey()
 	_update_camera_shake(_delta)
@@ -427,6 +443,10 @@ func _register_action(action: StringName, key_codes: Array) -> void:
 
 
 func _on_always_key_pressed(event: InputEventKey) -> void:
+	if _settlement_retry_required and event.is_action_pressed(&"interact"):
+		_retry_pending_settlement()
+		get_viewport().set_input_as_handled()
+		return
 	if is_instance_valid(_death_recap) and _death_recap.visible:
 		if event.is_action_pressed(&"pause"):
 			_on_death_title_requested()
@@ -518,6 +538,10 @@ func _on_controller_overview_pressed() -> void:
 
 
 func _on_always_controller_button_pressed(event: InputEventJoypadButton) -> void:
+	if _settlement_retry_required and event.is_action_pressed(&"interact"):
+		_retry_pending_settlement()
+		get_viewport().set_input_as_handled()
+		return
 	if not _flow_state.awaiting_exit or not event.is_action_pressed(&"interact") or _is_game_paused:
 		return
 	_activate_room_exit()
@@ -600,6 +624,8 @@ func _ensure_context_focus() -> void:
 		if _reward_view.focus_choice(_reward_focus_before_pause):
 			return
 	if is_instance_valid(_entry_overlay) and _entry_overlay.visible:
+		if is_instance_valid(_chapter2_room_picker) and _chapter2_room_picker.get_popup().visible:
+			return
 		if focus_owner != null and _entry_overlay.is_ancestor_of(focus_owner) and focus_owner.visible:
 			return
 		if is_instance_valid(_continue_button) and _continue_button.visible:
@@ -878,6 +904,9 @@ func _style_victory_restart_button(button: Button) -> void:
 func _on_victory_restart_pressed() -> void:
 	if not _flow_state.run_complete:
 		return
+	if _settlement_retry_required:
+		_retry_pending_settlement()
+		return
 	if is_instance_valid(_soundscape):
 		_soundscape.play_ui()
 	_start_new_run()
@@ -924,7 +953,7 @@ func _configure_victory_summary(earned_shards: int, unlock_summary: String) -> v
 		_run_seed,
 	]
 	(shards_card.get_node("Value") as Label).text = "+%d" % maxi(0, earned_shards)
-	(shards_card.get_node("Detail") as Label).text = "已存入局外成长"
+	(shards_card.get_node("Detail") as Label).text = "写入失败，按交互键重试" if _settlement_retry_required else "已存入局外成长"
 	(weapon_card.get_node("Value") as Label).text = player.get_weapon_name()
 	(weapon_card.get_node("Detail") as Label).text = "本局最终战斗流派"
 	var result_label: Label = _upgrade_victory_summary.get_node("VictoryResult") as Label
@@ -1082,11 +1111,32 @@ func _create_entry_ui() -> void:
 	_start_button = _create_menu_button("StartGame", "开启新局", Vector2(432, 318), Vector2(416, 68))
 	_entry_overlay.add_child(_start_button)
 	_start_button.pressed.connect(_show_difficulty_selection)
-	_chapter2_menu_button = _create_menu_button("Chapter2Direct", "第二章测试", Vector2(1028, 652), Vector2(204, 40))
+	_chapter2_menu_button = _create_menu_button("Chapter2Direct", "第二章测试", Vector2(1028, 652), Vector2(132, 40))
 	_entry_overlay.add_child(_chapter2_menu_button)
 	_style_entry_button(_chapter2_menu_button, UI.ACCENT_GOLD, false)
 	_chapter2_menu_button.tooltip_text = "从第 21 房开始临时试玩"
 	_chapter2_menu_button.pressed.connect(_open_chapter2_direct)
+	_chapter2_room_picker = MenuButton.new()
+	_chapter2_room_picker.name = "Chapter2RoomPicker"
+	_chapter2_room_picker.text = "选房"
+	_chapter2_room_picker.tooltip_text = "从指定房间开始临时试玩"
+	_chapter2_room_picker.position = Vector2(1168, 652)
+	_chapter2_room_picker.size = Vector2(64, 40)
+	_chapter2_room_picker.focus_mode = Control.FOCUS_ALL
+	_entry_overlay.add_child(_chapter2_room_picker)
+	_style_entry_button(_chapter2_room_picker, UI.ACCENT_GOLD, false)
+	var room_picker_popup := _chapter2_room_picker.get_popup()
+	room_picker_popup.add_theme_stylebox_override("panel", UI.surface(UI.BG_PANEL, UI.STROKE_QUIET, 8, 1, 8))
+	room_picker_popup.add_theme_stylebox_override("hover", UI.surface(UI.BG_PANEL_ELEV, UI.ACCENT_GOLD, 5))
+	room_picker_popup.add_theme_color_override("font_color", UI.TEXT_PRIMARY)
+	room_picker_popup.add_theme_color_override("font_hover_color", UI.ACCENT_GOLD)
+	room_picker_popup.add_theme_constant_override("v_separation", 10)
+	room_picker_popup.add_theme_font_size_override("font_size", UI.BODY)
+	room_picker_popup.about_to_popup.connect(func(): _place_chapter2_room_picker.call_deferred())
+	var catalog := preload("res://scripts/chapter2_final_catalog.gd").rooms()
+	for room_number in [23, 25, 26, 30, 32, 35, 36, 38, 40]:
+		room_picker_popup.add_item("第 %d 房 · %s" % [room_number, catalog[room_number - 21].title], room_number)
+	room_picker_popup.id_pressed.connect(_open_chapter2_direct)
 	_continue_button = _create_menu_button("ContinueRun", "继续旅程", Vector2(432, 318), Vector2(416, 68))
 	_entry_overlay.add_child(_continue_button)
 	_continue_button.pressed.connect(_continue_saved_run)
@@ -1100,7 +1150,7 @@ func _create_entry_ui() -> void:
 	_entry_overlay.add_child(quit_button)
 	quit_button.pressed.connect(_quit_game)
 	_style_entry_button(quit_button, UI.TEXT_SECONDARY, false)
-	for button: Button in [_continue_button, _start_button, settings_button, quit_button, _chapter2_menu_button]:
+	for button: Button in [_continue_button, _start_button, settings_button, quit_button, _chapter2_menu_button, _chapter2_room_picker]:
 		button.gui_input.connect(_on_entry_button_input.bind(button))
 	_entry_label(_entry_overlay, "EntryFooter", "", Vector2(240, 588),
 		Vector2(800, 24), UI.CAPTION, UI.TEXT_SECONDARY)
@@ -1227,6 +1277,8 @@ func _reset_entry_layout() -> void:
 	var quit_button: Button = _entry_overlay.get_node("EntryQuit") as Button
 	_chapter2_menu_button.position = Vector2(1028, 652)
 	_chapter2_menu_button.show()
+	_chapter2_room_picker.position = Vector2(1168, 652)
+	_chapter2_room_picker.show()
 	settings_button.position = Vector2(104, 458 if has_continue else 368)
 	settings_button.size = Vector2(168, 42)
 	quit_button.position = Vector2(288, settings_button.position.y)
@@ -1236,6 +1288,7 @@ func _reset_entry_layout() -> void:
 	var focus_buttons: Array = [_start_button, settings_button, quit_button]
 	if _chapter2_menu_button.visible:
 		focus_buttons.append(_chapter2_menu_button)
+		focus_buttons.append(_chapter2_room_picker)
 	if has_continue:
 		focus_buttons.push_front(_continue_button)
 	_configure_vertical_focus(focus_buttons)
@@ -1245,6 +1298,8 @@ func _reset_entry_layout() -> void:
 		button.focus_previous = button.get_path_to(focus_buttons[posmod(index - 1, focus_buttons.size())])
 	settings_button.focus_neighbor_right = settings_button.get_path_to(quit_button)
 	quit_button.focus_neighbor_left = quit_button.get_path_to(settings_button)
+	_chapter2_menu_button.focus_neighbor_right = _chapter2_menu_button.get_path_to(_chapter2_room_picker)
+	_chapter2_room_picker.focus_neighbor_left = _chapter2_room_picker.get_path_to(_chapter2_menu_button)
 	for index in range(_difficulty_buttons.size()):
 		_difficulty_buttons[index].position = Vector2(100 + index * 368, 250)
 
@@ -1267,6 +1322,7 @@ func _play_entry_transition(showing_difficulty: bool) -> void:
 			controls.append(_continue_button)
 		controls.append(_start_button)
 		controls.append(_chapter2_menu_button)
+		controls.append(_chapter2_room_picker)
 		controls.append(_entry_overlay.get_node("EntrySettings"))
 		controls.append(_entry_overlay.get_node("EntryQuit"))
 		controls.append(_entry_progress_panel)
@@ -1572,6 +1628,8 @@ func _apply_accessibility_presentation() -> void:
 		bool(_settings.call(&"get_color_blind_enabled")),
 		float(_settings.call(&"get_hud_scale_factor"))
 	)
+	if is_instance_valid(_reward_view):
+		_reward_view.apply_accessibility()
 
 func _reset_bindings() -> void:
 	preload("res://scripts/run_menu_view.gd")._reset_bindings(self)
@@ -1592,7 +1650,12 @@ func _show_start_screen(play_opening: bool = false) -> void:
 	(_entry_overlay.get_node("DifficultyBack") as Button).visible = false
 	_entry_title.text = "月蚀回廊"
 	_entry_subtitle.text = "月桥与铸庭 · 四十房连续旅程"
-	_start_button.text = "开启新局"
+	if _settlement_recovered_notice:
+		_entry_subtitle.text = "上次中断的结算已补记星屑"
+		_settlement_recovered_notice = false
+	elif _settlement_pending():
+		_entry_subtitle.text = "上次星屑尚未写入，按交互键重试"
+	_start_button.text = "重试结算" if _settlement_retry_required else "开启新局"
 	_start_button.visible = true
 	_refresh_continue_button()
 	_fit_to_viewport()
@@ -1635,6 +1698,7 @@ func _hold_entry_chrome() -> void:
 		_entry_overlay.get_node("EntryFooter") as Control,
 		_start_button,
 		_chapter2_menu_button,
+		_chapter2_room_picker,
 		_entry_overlay.get_node("EntrySettings") as Control,
 		_entry_overlay.get_node("EntryQuit") as Control,
 		_entry_progress_panel,
@@ -1664,6 +1728,9 @@ func _on_opening_slash_struck() -> void:
 
 
 func _show_difficulty_selection() -> void:
+	if _settlement_retry_required:
+		_retry_pending_settlement()
+		return
 	_entry_flow_active = true
 	_set_entry_gameplay_suspended(true)
 	_entry_overlay.visible = true
@@ -1684,6 +1751,7 @@ func _show_difficulty_selection() -> void:
 	(_entry_overlay.get_node("DifficultyBack") as Button).visible = true
 	_start_button.visible = false
 	_chapter2_menu_button.hide()
+	_chapter2_room_picker.hide()
 	if is_instance_valid(_continue_button):
 		_continue_button.visible = false
 	(_entry_overlay.get_node("EntrySettings") as Button).visible = false
@@ -1734,6 +1802,9 @@ func _refresh_entry_progress_summary() -> void:
 
 
 func _start_game_with_difficulty(difficulty: int) -> void:
+	if _settlement_pending():
+		_set_status("上次星屑尚未写入，按交互键重试")
+		return
 	_selected_difficulty = clampi(difficulty, Difficulty.EASY, Difficulty.HARD)
 	_lives_remaining = MAX_RUN_LIVES
 	_entry_flow_active = false
@@ -1769,16 +1840,13 @@ func _get_combat_profile() -> Dictionary:
 
 
 func get_selected_difficulty_name() -> String:
-	match _selected_difficulty:
-		Difficulty.EASY:
-			return "简单"
-		Difficulty.HARD:
-			return "困难"
-		_:
-			return "中等"
+	return COMBAT_BUDGET_SCRIPT.difficulty_name(_selected_difficulty)
 
 
 func _start_new_run() -> void:
+	if _settlement_pending():
+		_set_status("上次星屑尚未写入，按交互键重试")
+		return
 	if _telemetry != null and _telemetry.is_run_active():
 		_telemetry.finish_run(false, player.get_weapon_id(), &"manual_restart")
 	_clear_continue_snapshot()
@@ -1790,6 +1858,7 @@ func _start_new_run() -> void:
 		_reward_feedback.hide_feedback()
 	_run_generation += 1
 	_run_number += 1
+	_settlement_ticket = ""
 	if _next_run_seed >= 0:
 		_run_seed = clampi(absi(_next_run_seed), 1, 999999)
 		_next_run_seed = -1
@@ -2743,8 +2812,9 @@ func _refresh_choice_overlay_prompts() -> void:
 		return
 	if _flow_state.run_complete:
 		if is_instance_valid(_victory_restart_button):
+			var action_text := "重试结算" if _settlement_retry_required else "再来一局"
 			_victory_restart_button.text = (
-				"再来一局  [A]" if _using_controller_input else "再来一局  [Enter]"
+				"%s  [%s]" % [action_text, "A" if _using_controller_input else "Enter"]
 			)
 		if is_instance_valid(_victory_title_button):
 			_victory_title_button.text = (
@@ -2757,6 +2827,8 @@ func _refresh_choice_overlay_prompts() -> void:
 			else "已通过 %d 个房间。「再来一局」或「返回标题」，也可按 %s 开新局"
 			% [40, _get_action_prompt(&"restart")]
 		)
+		if _settlement_retry_required:
+			_upgrade_hint.text = "本局结算尚未完成，可在此重试"
 		return
 	if not _flow_state.choosing_upgrade or _upgrade_choices.size() < _upgrade_buttons.size():
 		return
@@ -2788,22 +2860,16 @@ func _refresh_choice_overlay_prompts() -> void:
 		var footer_text: String = "%s · %d/%d 层" % [scope, choice.get("current_stacks", 0), choice.get("max_stacks", 1)]
 		var cost_label: Label = button.get_node("CardCost") as Label
 		cost_label.text = ""
-		(button.get_node("CardFooter") as Label).add_theme_font_size_override("font_size", UI.HEADLINE if _flow_state.shopping else UI.CAPTION)
-		(button.get_node("CardBadge") as Panel).visible = _flow_state.shopping
 		button.visible = true
 		if _flow_state.shopping:
 			var cost: int = int(choice.get("cost", 0))
 			button.disabled = _gold < cost
 			footer_text = "%d 金币" % cost
 			cost_label.text = "金币不足" if button.disabled else "购买后立即生效"
-			cost_label.add_theme_color_override("font_color", UI.TEXT_DISABLED if button.disabled else UI.TEXT_SECONDARY)
-			(button.get_node("CardBadge") as Panel).add_theme_stylebox_override("panel",
-				UI.surface(UI.BG_DEEP, UI.STROKE_QUIET if button.disabled else Color(UI.ACCENT_GOLD, 0.45), UI.CHIP_RADIUS))
 		elif _flow_state.event_active:
 			button.disabled = false
 			rarity_name = "事件"
 			footer_text = ""
-			cost_label.add_theme_color_override("font_color", UI.ACCENT_RISK)
 			var missing_health := player.get_max_health() - player.get_current_health()
 			match StringName(choice.get("effect", &"")):
 				&"rest":
@@ -3078,17 +3144,26 @@ func _complete_run() -> void:
 	# Room 20 ends a chapter, not the run. Settlement belongs to room 40.
 	_start_chapter2_journey()
 
-func _open_chapter2_direct() -> void:
+func _open_chapter2_direct(room_number: int = 21) -> void:
 	if not _entry_flow_active:
+		return
+	if _settlement_pending():
+		_entry_subtitle.text = "上次星屑尚未写入，按交互键重试"
 		return
 	var store := CHAPTER2_STORE.new("", false)
 	var data := CHAPTER2_STORE.from_player(player, 10)
+	data.room_index = room_number - 21
 	data.weapon_id = str(_progression.get_selected_weapon())
 	data.health = 100
 	data.max_health = 100
 	data.upgrade_counts = {}
 	if store.save_snapshot(data) != OK or not _launch_chapter2_scene(store):
 		_entry_subtitle.text = "第二章测试载入失败"
+
+func _place_chapter2_room_picker() -> void:
+	var popup := _chapter2_room_picker.get_popup()
+	var anchor := _chapter2_room_picker.get_global_transform_with_canvas() * Vector2(_chapter2_room_picker.size.x, 0.0)
+	popup.position = Vector2i(maxi(0, int(anchor.x) - popup.size.x), maxi(0, int(anchor.y) - popup.size.y - 8))
 
 func _launch_chapter2_scene(store: RunContinueStore) -> bool:
 	var tree := get_tree()
@@ -3101,17 +3176,17 @@ func _launch_chapter2_scene(store: RunContinueStore) -> bool:
 func _continue_matches_telemetry() -> bool:
 	if get_tree().has_meta(&"campaign_result"):
 		return true
-	if not _has_continue_snapshot():
+	if _continue_store == null or not _continue_store.has_snapshot():
 		return false
 	var saved: Dictionary = _continue_store.get_snapshot()
-	var seed_value := int(saved.campaign.seed) if _continue_store.has_chapter2() else int(saved.seed)
-	return _telemetry.tracks_seed(seed_value)
+	return (_continue_store.can_resume() or not _snapshot_outcome(saved).is_empty()) and _telemetry.tracks_seed(_snapshot_seed(saved))
 
 func _restore_campaign_result() -> void:
 	var result: Dictionary = get_tree().get_meta(&"campaign_result")
 	get_tree().remove_meta(&"campaign_result")
 	var data: Dictionary = result.data
 	var campaign: Dictionary = data.campaign
+	_settlement_ticket = _snapshot_settlement_id(data, "victory" if result.victory else "defeat")
 	_progression = result.runtime.progression
 	_telemetry = result.runtime.telemetry
 	_selected_difficulty = int(campaign.difficulty)
@@ -3143,8 +3218,6 @@ func _finish_campaign_run() -> void:
 	if _flow_state.run_complete:
 		return
 	_set_run_phase(RunFlowState.Phase.COMPLETE)
-	if _telemetry != null:
-		_telemetry.finish_run(true, player.get_weapon_id(), &"victory")
 	_clear_projectiles()
 	player.set_input_enabled(false)
 	if is_instance_valid(_reward_feedback):
@@ -3161,10 +3234,13 @@ func _finish_campaign_run() -> void:
 	_play_upgrade_overlay_intro()
 	_ensure_context_focus()
 	_clear_continue_snapshot()
-	_set_status(
-		"胜利——首领已击败，本局星屑已结算%s"
-		% _format_unlock_suffix(unlock_summary)
-	)
+	if _settlement_retry_required:
+		_set_status("胜利画面已保留，但星屑写入失败。按交互键重试")
+	else:
+		_set_status(
+			"胜利——首领已击败，本局星屑已结算%s"
+			% _format_unlock_suffix(unlock_summary)
+		)
 	_update_economy_hud()
 	_update_controls()
 	_update_room_label()
@@ -3436,10 +3512,6 @@ func _on_player_died() -> void:
 		return
 	if is_instance_valid(_reward_feedback):
 		_reward_feedback.hide_feedback()
-	if _telemetry != null:
-		var death_reason: StringName = player.get_last_death_reason()
-		_telemetry.record_death(death_reason)
-		_telemetry.finish_run(false, player.get_weapon_id(), death_reason)
 	_set_run_phase(RunFlowState.Phase.DEATH_RESTART)
 	_lives_remaining = maxi(0, _lives_remaining - 1)
 	player.set_input_enabled(false)
@@ -3455,7 +3527,10 @@ func _on_player_died() -> void:
 	_update_economy_hud()
 	_update_controls()
 	_update_lives_hud()
-	_set_status("战败 — 剩余命数 %d / %d" % [_lives_remaining, MAX_RUN_LIVES])
+	if _settlement_retry_required:
+		_set_status("战败结算尚未写入，按交互键重试。剩余命数 %d / %d" % [_lives_remaining, MAX_RUN_LIVES])
+	else:
+		_set_status("战败 — 剩余命数 %d / %d" % [_lives_remaining, MAX_RUN_LIVES])
 	_update_music_state()
 	# The recap stays readable until the player explicitly chooses an action.
 	get_tree().paused = true
@@ -3469,6 +3544,9 @@ func _restart_run_after_death(expected_generation: int) -> void:
 
 func _finish_death_sequence(expected_generation: int) -> void:
 	if not _flow_state.death_restart_pending or expected_generation != _run_generation:
+		return
+	if _settlement_pending():
+		_set_status("上次星屑尚未写入，按交互键重试")
 		return
 	if is_instance_valid(_death_recap):
 		_death_recap.hide_recap()
@@ -3571,13 +3649,246 @@ func _cycle_weapon() -> void:
 func _bank_run_progress(victory: bool) -> String:
 	if _progression == null:
 		return ""
+	_pending_victory = victory
+	if not save_enabled:
+		return _apply_memory_bank(victory, false)
+	var seal_error := _seal_continue_outcome(victory)
+	if seal_error != OK:
+		_settlement_retry_required = true
+		push_error("Could not seal settlement: %s" % error_string(seal_error))
+		_set_status("结算记录保存失败，按交互键重试：%d" % seal_error)
+		return ""
+	if _continue_store != null and _continue_store.has_snapshot() and not _snapshot_outcome(_continue_store.get_snapshot()).is_empty():
+		return _commit_sealed_snapshot()
+	return _apply_memory_bank(victory, true)
+
+
+func _apply_memory_bank(victory: bool, persist: bool) -> String:
 	var earned_shards: int = _run_shards + (8 if victory else 0)
-	var newly_unlocked: Array[StringName] = _progression.bank_run(earned_shards, victory)
-	_run_shards = 0
-	if save_enabled:
-		var save_error: Error = _progression.save_progress()
+	var newly_unlocked: Array
+	if persist:
+		var bank := _progression.bank_and_save_run(earned_shards, victory, _settlement_id())
+		var save_error: Error = bank.error
 		if save_error != OK:
+			_settlement_retry_required = true
 			push_error("Could not save progression: %s" % error_string(save_error))
+			_set_status("局外进度写入失败，按交互键重试：%d" % save_error)
+			return ""
+		newly_unlocked = bank.unlocked
+	else:
+		newly_unlocked = _progression.bank_run(earned_shards, victory)
+	_run_shards = 0
+	_settlement_retry_required = false
+	if _telemetry != null:
+		_telemetry.finish_run(victory, player.get_weapon_id(), _settlement_cause(victory), not victory)
+	return _format_unlock_summary(newly_unlocked)
+
+
+func _capture_terminal_snapshot(victory: bool) -> Dictionary:
+	if _run_seed <= 0 or player == null:
+		return {}
+	var outcome := "victory" if victory else "defeat"
+	var room_sequence: Array = _room_sequence.duplicate()
+	if room_sequence.is_empty():
+		room_sequence = [0]
+	var encounter_sequence: Array = _encounter_sequence.duplicate()
+	if encounter_sequence.is_empty():
+		encounter_sequence = [0]
+	return {
+		"version": 1,
+		"seed": _run_seed,
+		"rng_state": str(_rng.state),
+		"difficulty": _selected_difficulty,
+		"lives": _lives_remaining,
+		"gold": _gold,
+		"run_shards": maxi(0, _run_shards),
+		"run_number": maxi(1, _run_number),
+		"weapon_id": String(player.get_weapon_id()),
+		"health": maxi(1, player.get_current_health()),
+		"max_health": maxi(1, player.get_max_health()),
+		"upgrade_counts": _stringify_upgrade_counts(player.get_run_upgrade_counts()),
+		"room_index": maxi(_current_room_index, 0),
+		"room_sequence": room_sequence,
+		"encounter_sequence": encounter_sequence,
+		"completed": true,
+		"settlement_outcome": outcome,
+		"settlement_cause": String(_settlement_cause(victory)),
+		"settlement_id": _settlement_id(),
+	}
+
+
+func _seal_continue_outcome(victory: bool) -> Error:
+	if _continue_store == null:
+		return OK
+	if not _continue_store.has_snapshot():
+		var captured := _capture_terminal_snapshot(victory)
+		if captured.is_empty():
+			return OK
+		return _continue_store.save_snapshot(captured)
+	var snapshot := _continue_store.get_snapshot()
+	if not _snapshot_outcome(snapshot).is_empty():
+		# A chapter-two handoff or an earlier attempt already sealed this run.
+		return OK
+	var outcome := "victory" if victory else "defeat"
+	snapshot["completed"] = true
+	snapshot["settlement_outcome"] = outcome
+	snapshot["settlement_cause"] = String(_settlement_cause(victory))
+	snapshot["weapon_id"] = String(player.get_weapon_id())
+	snapshot["run_number"] = maxi(1, _run_number)
+	snapshot["run_shards"] = maxi(0, _run_shards)
+	snapshot["settlement_id"] = _settlement_id()
+	if int(snapshot.get("chapter", 1)) == 2 and snapshot.get("campaign") is Dictionary:
+		var campaign := (snapshot.campaign as Dictionary).duplicate(true)
+		campaign["run_shards"] = maxi(0, _run_shards)
+		snapshot["campaign"] = campaign
+	return _continue_store.save_snapshot(snapshot)
+
+
+func _commit_sealed_snapshot() -> String:
+	if _continue_store == null or _progression == null or not _continue_store.has_snapshot():
+		_settlement_retry_required = false
+		return ""
+	var snapshot = _continue_store.get_snapshot()
+	var outcome := _snapshot_outcome(snapshot)
+	if outcome.is_empty():
+		return ""
+	if _snapshot_seed(snapshot) <= 0 or _snapshot_run_number(snapshot) <= 0:
+		_settlement_retry_required = true
+		_set_status("结算记录不完整，无法入账")
+		return ""
+	var victory := outcome == "victory"
+	var settlement_id := _snapshot_settlement_id(snapshot, outcome)
+	var earned_shards := _snapshot_shards(snapshot) + (8 if victory else 0)
+	var bank := _progression.bank_and_save_run(earned_shards, victory, settlement_id)
+	var save_error: Error = bank.error
+	if save_error != OK:
+		_settlement_retry_required = true
+		push_error("Could not save progression: %s" % error_string(save_error))
+		_set_status("局外进度写入失败，按交互键重试：%d" % save_error)
+		return ""
+	_close_telemetry_for_snapshot(snapshot, victory)
+	var clear_error := _continue_store.clear_snapshot()
+	if clear_error != OK:
+		_settlement_retry_required = true
+		_set_status("星屑已入账，继续档尚未关闭，按交互键重试")
+	else:
+		_settlement_retry_required = false
+		_refresh_continue_button()
+	_run_shards = 0
+	return _format_unlock_summary(bank.unlocked)
+
+
+func _recover_pending_settlement() -> void:
+	if not save_enabled or _continue_store == null or _progression == null or not _continue_store.has_snapshot():
+		return
+	var snapshot = _continue_store.get_snapshot()
+	var outcome := _snapshot_outcome(snapshot)
+	if outcome.is_empty():
+		return
+	var was_banked := _progression.get_last_settlement_id() == _snapshot_settlement_id(snapshot, outcome)
+	_commit_sealed_snapshot()
+	_settlement_recovered_notice = not was_banked and not _settlement_retry_required
+
+
+func _retry_pending_settlement() -> void:
+	if not _settlement_retry_required:
+		return
+	var summary := ""
+	if save_enabled and _continue_store != null and _continue_store.has_snapshot() and not _snapshot_outcome(_continue_store.get_snapshot()).is_empty():
+		summary = _commit_sealed_snapshot()
+	else:
+		summary = _bank_run_progress(_pending_victory)
+	if _settlement_retry_required:
+		return
+	_set_status("星屑已写入%s" % _format_unlock_suffix(summary))
+	if _entry_flow_active:
+		_entry_subtitle.text = "上次中断的结算已补记星屑"
+		_start_button.text = "开启新局"
+	if _flow_state.death_restart_pending and is_instance_valid(_death_recap) and _death_recap.visible:
+		_present_death_recap(summary)
+	_refresh_choice_overlay_prompts()
+	_refresh_entry_progress_summary()
+	_update_economy_hud()
+	if is_instance_valid(_upgrade_victory_summary) and _upgrade_victory_summary.visible:
+		var shards_card := _upgrade_victory_summary.get_node_or_null("VictoryStat_1") as Panel
+		if shards_card != null:
+			(shards_card.get_node("Detail") as Label).text = "已存入局外成长"
+
+
+func _settlement_pending() -> bool:
+	return _settlement_retry_required or _sealed_settlement_unbanked()
+
+
+func _sealed_settlement_unbanked() -> bool:
+	if not save_enabled or _continue_store == null or _progression == null or not _continue_store.has_snapshot():
+		return false
+	var snapshot = _continue_store.get_snapshot()
+	var outcome := _snapshot_outcome(snapshot)
+	if outcome.is_empty():
+		return false
+	return _progression.get_last_settlement_id() != _snapshot_settlement_id(snapshot, outcome)
+
+
+func _close_telemetry_for_snapshot(snapshot: Dictionary, victory: bool) -> void:
+	if _telemetry == null or not _telemetry.tracks_seed(_snapshot_seed(snapshot)):
+		return
+	var weapon := StringName(str(snapshot.get("weapon_id", WeaponCatalog.SWORD)))
+	var cause := StringName(str(snapshot.get("settlement_cause", "victory" if victory else "defeat")))
+	_telemetry.finish_run(victory, weapon, cause, not victory)
+
+
+func _snapshot_outcome(snapshot: Dictionary) -> String:
+	if not bool(snapshot.get("completed", false)):
+		return ""
+	var direct := str(snapshot.get("settlement_outcome", ""))
+	if direct == "victory" or direct == "defeat":
+		return direct
+	var campaign: Variant = snapshot.get("campaign", null)
+	if campaign is Dictionary:
+		var nested := str((campaign as Dictionary).get("outcome", ""))
+		if nested == "victory" or nested == "defeat":
+			return nested
+	return ""
+
+
+func _snapshot_seed(snapshot: Dictionary) -> int:
+	if int(snapshot.get("chapter", 1)) == 2 and snapshot.get("campaign") is Dictionary:
+		return int((snapshot.campaign as Dictionary).get("seed", 0))
+	return int(snapshot.get("seed", 0))
+
+
+func _snapshot_run_number(snapshot: Dictionary) -> int:
+	if int(snapshot.get("chapter", 1)) == 2 and snapshot.get("campaign") is Dictionary:
+		return int((snapshot.campaign as Dictionary).get("run_number", 0))
+	return int(snapshot.get("run_number", 0))
+
+
+func _snapshot_shards(snapshot: Dictionary) -> int:
+	if int(snapshot.get("chapter", 1)) == 2 and snapshot.get("campaign") is Dictionary:
+		return maxi(0, int((snapshot.campaign as Dictionary).get("run_shards", 0)))
+	return maxi(0, int(snapshot.get("run_shards", 0)))
+
+
+func _snapshot_settlement_id(snapshot: Dictionary, outcome: String) -> String:
+	var stored := str(snapshot.get("settlement_id", "")).strip_edges()
+	if stored.is_empty() and snapshot.get("campaign") is Dictionary:
+		stored = str((snapshot.campaign as Dictionary).get("settlement_id", "")).strip_edges()
+	if not stored.is_empty():
+		return stored
+	return "%d:%d:%s" % [_snapshot_seed(snapshot), _snapshot_run_number(snapshot), outcome]
+
+
+func _settlement_id() -> String:
+	if _settlement_ticket.is_empty():
+		_settlement_ticket = CampaignContinueStore.new_settlement_id()
+	return _settlement_ticket
+
+
+func _settlement_cause(victory: bool) -> StringName:
+	return &"victory" if victory else player.get_last_death_reason()
+
+
+func _format_unlock_summary(newly_unlocked: Array) -> String:
 	if newly_unlocked.is_empty():
 		return ""
 	var unlocked_names: Array[String] = []
@@ -3905,6 +4216,9 @@ func _create_death_recap() -> void:
 
 
 func _on_death_retry_requested() -> void:
+	if _settlement_retry_required:
+		_retry_pending_settlement()
+		return
 	_finish_death_sequence(_run_generation)
 
 
@@ -3954,6 +4268,8 @@ func _present_death_recap(unlock_summary: String) -> void:
 		if _lives_remaining <= 0
 		else "选择「再次挑战」用剩余 %d 条命重开路线，或返回标题%s" % [_lives_remaining, unlock_suffix]
 	)
+	if _settlement_retry_required:
+		hint += " 星屑尚未写入，按交互键重试。"
 	_death_recap.present({
 		"reason": reason,
 		"room_title": String(current_room.get("room_title", _current_room_data.get("title", "未知房间"))),
@@ -3962,6 +4278,7 @@ func _present_death_recap(unlock_summary: String) -> void:
 		"room_total": 40,
 		"seed": _run_seed,
 		"lives_remaining": _lives_remaining,
+		"retry_text": "重试结算" if _settlement_retry_required else "再次挑战",
 		"room_damage": int(current_room.get("damage_taken", 0)),
 		"run_damage": int(telemetry_snapshot.get("damage_taken", 0)),
 		"elapsed_seconds": float(telemetry_snapshot.get("elapsed_seconds", 0.0)),
@@ -4018,7 +4335,7 @@ func _refresh_continue_button() -> void:
 	var snapshot: Dictionary = (
 		_continue_store.get_snapshot() if _continue_store != null else {}
 	)
-	var has_continue: bool = _has_continue_snapshot()
+	var has_continue: bool = _has_continue_snapshot() and not _settlement_retry_required
 	_continue_button.visible = has_continue and _entry_flow_active and _start_button.visible
 	_continue_button.tooltip_text = ""
 	if has_continue:
@@ -4036,13 +4353,15 @@ func _has_continue_snapshot() -> bool:
 
 
 func _clear_continue_snapshot() -> void:
+	if _settlement_pending():
+		return
 	if _continue_store != null:
 		_continue_store.clear_snapshot()
 	_refresh_continue_button()
 
 
 func _persist_continue_snapshot() -> void:
-	if _continue_store == null:
+	if _continue_store == null or _settlement_pending():
 		return
 	if (
 		_entry_flow_active
@@ -4139,6 +4458,9 @@ func _deserialize_room_data(serialized: Dictionary) -> Dictionary:
 
 
 func _continue_saved_run() -> bool:
+	if _settlement_pending():
+		_set_status("上次星屑尚未写入，按交互键重试")
+		return false
 	if not _has_continue_snapshot():
 		return false
 	if _continue_store.has_chapter2():

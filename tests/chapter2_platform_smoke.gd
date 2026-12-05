@@ -36,6 +36,8 @@ func run_test() -> void:
 		indices = [10, 11]
 	elif "polished_rooms" in OS.get_cmdline_user_args():
 		indices = [4, 14, 15, 17, 19]
+	elif "stage_rooms" in OS.get_cmdline_user_args():
+		indices = [3, 6, 7, 13, 14, 15, 17, 18]
 	for index in indices:
 		scene._load_layout(index)
 		for enemy in scene.living_enemies():
@@ -46,12 +48,12 @@ func run_test() -> void:
 		# Walk the complete safe lower route with the actual Player controller.
 		await move_to(scene.player, 1200)
 		assert(not scene.player.is_dead())
-		await move_to(scene.player, 230)
+		await move_to(scene.player, (scene.platforms[1] as Rect2).position.x - 30.0)
 		# Climb each upper platform via normal single jumps; no teleports or extra jumps.
 		for i in range(1, scene.platforms.size()):
 			var target: Rect2 = scene.platforms[i]
-			if index == 19 and i == 2:
-				# The arena's two low ledges are reached independently from its safe main floor.
+			if index in [18, 19] and i == 2:
+				# Low ledges on opposite sides are reached independently from the main floor.
 				await move_to(scene.player, target.position.x - 30)
 				for frame in range(45):
 					await physics_frame

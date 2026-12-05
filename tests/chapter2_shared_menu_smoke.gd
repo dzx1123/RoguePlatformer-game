@@ -78,6 +78,14 @@ func run_test() -> void:
 	check(is_equal_approx(journey.input_settings.get_music_volume(), 0.35))
 	menu._settings_reduced_effects_toggle.button_pressed = true
 	check(journey.player.get_reduced_effects_enabled())
+	menu._settings_large_text_toggle.toggled.emit(true)
+	menu._settings_high_contrast_toggle.toggled.emit(true)
+	for index in range(3):
+		menu._settings_hud_scale_selector.item_selected.emit(index)
+		var scale_factor := 0.9 + float(index) * 0.1
+		check(is_equal_approx(journey.wave_status_panel.scale.x, scale_factor), "Wave status must follow HUD scale live")
+		check(is_equal_approx(journey.route_hint_panel.scale.x, scale_factor), "Route hints must follow HUD scale live")
+	check(journey.wave_status_label.get_theme_font_size("font_size") == MoonUI.CAPTION + 2, "Wave status must support large text")
 	menu._settings_overlay.get_node("ControlsTab").pressed.emit()
 	menu._settings_key_buttons[&"attack"].pressed.emit()
 	await send_key(KEY_U)

@@ -93,11 +93,12 @@ func is_activating() -> bool:
 
 
 func _create_prompt_bubble() -> void:
+	var pointer_x := clampf(-prompt_offset_x, 24.0, 260.0)
 	_prompt_root = Control.new()
 	_prompt_root.name = "PromptBubble"
 	_prompt_root.position = Vector2(prompt_offset_x, -224.0)
 	_prompt_root.size = Vector2(284.0, 52.0)
-	_prompt_root.pivot_offset = Vector2(142.0, 43.0)
+	_prompt_root.pivot_offset = Vector2(pointer_x, 43.0)
 	_prompt_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_prompt_root.z_index = 20
 	add_child(_prompt_root)
@@ -146,7 +147,7 @@ func _create_prompt_bubble() -> void:
 
 	var pointer := Polygon2D.new()
 	pointer.name = "PromptPointer"
-	pointer.position = Vector2(142.0, 42.0)
+	pointer.position = Vector2(pointer_x, 42.0)
 	pointer.polygon = PackedVector2Array([
 		Vector2(-10.0, 0.0), Vector2(10.0, 0.0), Vector2(0.0, 11.0),
 	])

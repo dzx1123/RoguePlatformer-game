@@ -18,6 +18,7 @@ var fixture_prefix := "res://test_output/chapter2_late_combat_%d" % OS.get_proce
 var continue_path := fixture_prefix + "_continue.json"
 var progression_path := fixture_prefix + "_progression.json"
 var telemetry_path := fixture_prefix + "_telemetry.json"
+var starting_seed := SEED
 
 
 func run_test() -> void:
@@ -37,25 +38,30 @@ func run_test() -> void:
 	quit()
 
 
-func start_campaign(weapon: StringName, first_room: int) -> Dictionary:
+func start_campaign(weapon: StringName, first_room: int, fixture: Dictionary = {}) -> Dictionary:
 	var store := STORE.new(continue_path, true, "")
 	var progression := ProgressionStore.new(progression_path)
 	var telemetry := RunTelemetry.new(telemetry_path)
 	if not cleanup_profiles(store):
 		return {}
+	var health := int(fixture.get("health", INITIAL_HEALTH))
+	var maximum_health := int(fixture.get("max_health", INITIAL_MAX_HEALTH))
+	var gold := int(fixture.get("gold", INITIAL_GOLD))
+	starting_seed = int(fixture.get("seed", SEED))
+	var upgrades: Dictionary = fixture.get("upgrades", INHERITED_UPGRADES)
 	var snapshot := {
 		"version": 1, "chapter": 2, "room_index": first_room - 21,
-		"weapon_id": str(weapon), "health": INITIAL_HEALTH,
-		"max_health": INITIAL_MAX_HEALTH, "gold": INITIAL_GOLD,
-		"upgrade_counts": INHERITED_UPGRADES.duplicate(), "claimed": {},
+		"weapon_id": str(weapon), "health": health,
+		"max_health": maximum_health, "gold": gold,
+		"upgrade_counts": upgrades.duplicate(), "claimed": {},
 		"branches": {}, "cooling_room": -1, "completed": false,
-		"campaign": {"seed": SEED, "difficulty": CombatBudget.MEDIUM, "lives": INITIAL_LIVES,
+		"campaign": {"seed": starting_seed, "difficulty": CombatBudget.MEDIUM, "lives": INITIAL_LIVES,
 			"run_shards": INITIAL_SHARDS, "run_number": 1},
 	}
 	if store.save_snapshot(snapshot) != OK or not store.load_snapshot():
 		fail("Could not prepare the isolated room %d campaign checkpoint" % first_room)
 		return {}
-	telemetry.begin_run(SEED, "中等", weapon)
+	telemetry.begin_run(starting_seed, "中等", weapon)
 	var main := (load("res://scenes/Main.tscn") as PackedScene).instantiate()
 	main.save_enabled = false
 	main.continue_save_path = continue_path
@@ -71,13 +77,13 @@ func start_campaign(weapon: StringName, first_room: int) -> Dictionary:
 	if not is_instance_valid(journey) or not journey.scene_file_path.ends_with("Chapter2Journey.tscn"):
 		fail("Title Continue did not open the official chapter two scene")
 		return {}
-	if not check_room_checkpoint(journey, store, first_room, weapon, INITIAL_HEALTH, INHERITED_UPGRADES):
+	if not check_room_checkpoint(journey, store, first_room, weapon, health, upgrades):
 		return {}
-	if journey.gold != INITIAL_GOLD or journey.player.get_max_health() != INITIAL_MAX_HEALTH:
+	if journey.gold != gold or journey.player.get_max_health() != maximum_health:
 		fail("The starting checkpoint lost inherited gold or maximum health")
 		return {}
 	print("Campaign / %s: room %d checkpoint, normal difficulty, health=%d/%d, inherited=%s" % [
-		weapon, first_room, INITIAL_HEALTH, INITIAL_MAX_HEALTH, INHERITED_UPGRADES])
+		weapon, first_room, health, maximum_health, upgrades])
 	return {"journey": journey, "store": store, "progression": progression, "telemetry": telemetry}
 
 
@@ -321,7 +327,7 @@ func check_room_checkpoint(journey: Node, store: RunContinueStore, room: int, we
 		return fail("Room %d: changed health or weapon during travel" % room)
 	if journey.player.get_run_upgrade_counts() != build:
 		return fail("Room %d: changed the player's build during travel" % room)
-	if journey.campaign.seed != SEED or journey.campaign.difficulty != CombatBudget.MEDIUM or journey.campaign.lives != INITIAL_LIVES:
+	if journey.campaign.seed != starting_seed or journey.campaign.difficulty != CombatBudget.MEDIUM or journey.campaign.lives != INITIAL_LIVES:
 		return fail("Room %d: changed the official campaign identity or difficulty" % room)
 	var snapshot := store.get_snapshot()
 	if snapshot.room_index != room - 21 or snapshot.health != health or snapshot.completed:

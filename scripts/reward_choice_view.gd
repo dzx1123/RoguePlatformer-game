@@ -128,19 +128,39 @@ func _create_upgrade_ui() -> void:
 	shop_exit_button.position = Vector2(420, 516)
 	shop_exit_button.size = Vector2(280, 48)
 	shop_exit_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	shop_exit_button.add_theme_stylebox_override("normal", UI.surface(UI.BG_DEEP, UI.STROKE_QUIET))
-	var focused_exit := UI.surface(UI.BG_PANEL_ELEV, UI.ACCENT_GOLD, UI.CHIP_RADIUS, 2)
-	shop_exit_button.add_theme_stylebox_override("hover", focused_exit)
-	shop_exit_button.add_theme_stylebox_override("focus", focused_exit)
-	shop_exit_button.add_theme_stylebox_override("pressed", focused_exit)
 	shop_exit_button.pressed.connect(func(): shop_exit_requested.emit())
 	_upgrade_panel.add_child(shop_exit_button)
+	_apply_overlay_accessibility()
 	_hide_upgrade_overlay()
 
 
 func set_shop_exit_prompt(shortcut: String) -> void:
 	shop_exit_button.text = "离开商店  [%s]" % shortcut
-	shop_exit_button.add_theme_font_size_override("font_size", UI.BODY + (2 if _settings != null and _settings.get_large_text_enabled() else 0))
+
+
+func apply_accessibility() -> void:
+	if not is_instance_valid(_upgrade_overlay) or not _upgrade_overlay.visible:
+		return
+	_apply_overlay_accessibility()
+	for button in _upgrade_buttons:
+		if button.visible:
+			_style_upgrade_card(button, button.get_meta(&"reward_choice", {}))
+
+
+func _apply_overlay_accessibility() -> void:
+	var large: bool = _settings != null and _settings.get_large_text_enabled()
+	var contrast: bool = _settings != null and _settings.get_high_contrast_enabled()
+	var increment := 2 if large else 0
+	_upgrade_kicker.add_theme_font_size_override("font_size", UI.CAPTION + increment)
+	_upgrade_title.add_theme_font_size_override("font_size", UI.TITLE + increment)
+	_upgrade_hint.add_theme_font_size_override("font_size", UI.CAPTION + increment)
+	_upgrade_hint.add_theme_color_override("font_color", Color.WHITE if contrast else UI.TEXT_SECONDARY)
+	shop_exit_button.add_theme_font_size_override("font_size", UI.BODY + increment)
+	var primary_stroke := UI.TEXT_SECONDARY if contrast else UI.STROKE_QUIET
+	shop_exit_button.add_theme_stylebox_override("normal", UI.surface(UI.BG_DEEP, primary_stroke))
+	var focused_exit := UI.surface(UI.BG_PANEL_ELEV, Color.WHITE if contrast else UI.ACCENT_GOLD, UI.CHIP_RADIUS, 3 if contrast else 2)
+	for state in ["hover", "focus", "pressed"]:
+		shop_exit_button.add_theme_stylebox_override(state, focused_exit)
 
 
 func is_choice_action(control: Control) -> bool:
@@ -166,6 +186,10 @@ func _can_focus_choice(control: Control) -> bool:
 
 
 func _style_upgrade_card(button: Button, choice: Dictionary) -> void:
+	button.set_meta(&"reward_choice", choice)
+	var large: bool = _settings != null and _settings.get_large_text_enabled()
+	var contrast: bool = _settings != null and _settings.get_high_contrast_enabled()
+	var increment := 2 if large else 0
 	var rarity_name: String = String(choice.get("rarity_name", "普通"))
 	if _flow_state.event_active:
 		rarity_name = "事件"
@@ -176,16 +200,20 @@ func _style_upgrade_card(button: Button, choice: Dictionary) -> void:
 		"事件": accent = UI.ACCENT_OMEN
 	if _flow_state.shopping:
 		accent = UI.ACCENT_GOLD
-	button.add_theme_stylebox_override("normal", UI.surface(UI.BG_PANEL, UI.STROKE_QUIET, 12, 1, 6))
-	var focused := UI.surface(UI.BG_PANEL_ELEV, accent, 12, 2)
+	var primary_stroke := UI.TEXT_SECONDARY if contrast else UI.STROKE_QUIET
+	var primary_text := Color.WHITE if contrast else UI.TEXT_PRIMARY
+	var disabled_text := UI.TEXT_SECONDARY if contrast else UI.TEXT_DISABLED
+	var secondary_text := UI.TEXT_PRIMARY if contrast else UI.TEXT_SECONDARY
+	button.add_theme_stylebox_override("normal", UI.surface(UI.BG_DEEP if contrast else UI.BG_PANEL, primary_stroke, 12, 1, 6))
+	var focused := UI.surface(UI.BG_PANEL_ELEV, Color.WHITE if contrast else accent, 12, 3 if contrast else 2)
 	button.add_theme_stylebox_override("hover", focused)
 	button.add_theme_stylebox_override("focus", focused)
 	button.add_theme_stylebox_override("pressed", focused)
-	button.add_theme_stylebox_override("disabled", UI.surface(UI.BG_DEEP, UI.STROKE_QUIET))
-	button.add_theme_color_override("font_color", UI.TEXT_PRIMARY)
-	button.add_theme_color_override("font_hover_color", UI.TEXT_PRIMARY)
-	button.add_theme_color_override("font_pressed_color", UI.TEXT_PRIMARY)
-	button.add_theme_color_override("font_disabled_color", UI.TEXT_DISABLED)
+	button.add_theme_stylebox_override("disabled", UI.surface(UI.BG_DEEP, primary_stroke))
+	button.add_theme_color_override("font_color", primary_text)
+	button.add_theme_color_override("font_hover_color", primary_text)
+	button.add_theme_color_override("font_pressed_color", primary_text)
+	button.add_theme_color_override("font_disabled_color", disabled_text)
 	if button.disabled:
 		accent = UI.TEXT_DISABLED
 	var emblem: Control = button.get_node_or_null("CardEmblem") as Control
@@ -203,14 +231,31 @@ func _style_upgrade_card(button: Button, choice: Dictionary) -> void:
 	if separator != null:
 		separator.color = Color(accent, 0.62)
 	if rarity_label != null:
-		rarity_label.add_theme_color_override("font_color", Color(accent, 1.0))
+		rarity_label.add_theme_font_size_override("font_size", 14 + increment)
+		rarity_label.add_theme_color_override("font_color", disabled_text if button.disabled else (primary_text if contrast else accent))
 	if title_label != null:
-		title_label.add_theme_color_override("font_color", UI.TEXT_DISABLED if button.disabled else UI.TEXT_PRIMARY)
+		title_label.position.y = 78.0 if large else 84.0
+		title_label.size.y = 58.0 if large else 48.0
+		title_label.add_theme_font_size_override("font_size", UI.HEADLINE + increment)
+		title_label.add_theme_color_override("font_color", disabled_text if button.disabled else primary_text)
 	if footer_label != null:
-		footer_label.add_theme_color_override("font_color", Color(accent, 0.84))
+		footer_label.add_theme_font_size_override("font_size", (UI.HEADLINE if _flow_state.shopping else UI.CAPTION) + increment)
+		footer_label.add_theme_color_override("font_color", disabled_text if button.disabled else (primary_text if contrast else Color(accent, 0.84)))
 	var description_label: Label = button.get_node_or_null("CardDescription") as Label
 	if description_label != null:
-		description_label.add_theme_color_override("font_color", UI.TEXT_DISABLED if button.disabled else UI.TEXT_SECONDARY)
+		description_label.add_theme_font_size_override("font_size", UI.BODY + increment)
+		description_label.add_theme_color_override("font_color", disabled_text if button.disabled else secondary_text)
+	var cost_label := button.get_node("CardCost") as Label
+	cost_label.position.y = 229.0 if large else 232.0
+	cost_label.size.y = 41.0 if large else 36.0
+	cost_label.add_theme_font_size_override("font_size", UI.CAPTION + increment)
+	var warning_text := Color("#ffc7a4") if contrast else UI.ACCENT_RISK
+	if _flow_state.shopping and not button.disabled:
+		warning_text = secondary_text
+	cost_label.add_theme_color_override("font_color", warning_text)
+	var badge := button.get_node("CardBadge") as Panel
+	badge.visible = _flow_state.shopping
+	badge.add_theme_stylebox_override("panel", UI.surface(UI.BG_DEEP, primary_stroke if button.disabled or contrast else Color(UI.ACCENT_GOLD, 0.45), UI.CHIP_RADIUS))
 	var sigil_label: Label = button.get_node_or_null("CardSigil") as Label
 	if sigil_label != null:
 		sigil_label.add_theme_color_override("font_color", Color(accent, 0.84))
@@ -325,7 +370,6 @@ func _set_upgrade_card_content(
 	(button.get_node("CardTitle") as Label).text = card_name
 	var effect := button.get_node("CardDescription") as Label
 	effect.text = description
-	effect.add_theme_font_size_override("font_size", UI.BODY + (2 if _settings != null and _settings.get_large_text_enabled() else 0))
 	(button.get_node("CardFooter") as Label).text = footer_text
 
 
@@ -333,6 +377,7 @@ func _set_upgrade_card_content(
 func _play_upgrade_overlay_intro() -> void:
 	if not is_instance_valid(_upgrade_overlay) or not _upgrade_overlay.visible:
 		return
+	_apply_overlay_accessibility()
 	if _upgrade_tween != null and _upgrade_tween.is_valid():
 		_upgrade_tween.kill()
 	var dimmer: ColorRect = _upgrade_overlay.get_node("UpgradeDimmer") as ColorRect

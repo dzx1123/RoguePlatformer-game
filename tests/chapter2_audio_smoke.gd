@@ -40,6 +40,16 @@ func run_test() -> void:
 	await process_frame
 	await process_frame
 	assert(sound.get_music_state() == RogueSoundscape.MusicState.BOSS)
+	var boss = scene.overseer
+	boss.engaged = true
+	boss.set_physics_process(false)
+	var warning_channel := sound._sfx_players[sound._next_sfx_player]
+	boss._begin_attack(boss.Attack.CORE_PULSE)
+	assert(warning_channel.playing and warning_channel.stream in sound._skill_sfx)
+	var impact_channel := sound._sfx_players[sound._next_sfx_player]
+	boss.remaining = 0.0
+	boss._physics_process(1.0 / 60.0)
+	assert(impact_channel.playing and impact_channel.stream in RogueSoundscape.FORGE_TREMOR_SFX)
 	scene.queue_free()
 	await process_frame
 	print("chapter2_audio_smoke: PASS")

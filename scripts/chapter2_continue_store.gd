@@ -32,8 +32,6 @@ func _is_valid_snapshot(data: Dictionary) -> bool:
 		var upgrade := UpgradeCatalog.get_upgrade(StringName(str(id)))
 		if upgrade.is_empty() or int(data.upgrade_counts[id]) < 0 or int(data.upgrade_counts[id]) > int(upgrade.max_stacks):
 			return false
-		if upgrade.weapon != &"" and str(upgrade.weapon) != str(data.weapon_id):
-			return false
 	for key in data.claimed:
 		var valid_ids: Array[String] = ["chain_chest"]
 		for number in range(21, 41):

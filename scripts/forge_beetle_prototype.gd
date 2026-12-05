@@ -14,6 +14,8 @@ var lane_right := RIGHT
 const LANDING_WARNING := 0.30
 const BURN_DURATION := 0.60
 const BURN_RADIUS := 48.0
+const GATHER_POSE_DURATION := 0.12
+const LAND_POSE_DURATION := 0.13
 
 func _ready() -> void:
 	super._ready()
@@ -86,22 +88,25 @@ func _visual_state() -> Dictionary:
 		return _action_visual(3, MOTION.Clip.IDLE, 0.0, direction)
 	match state:
 		State.WARN:
-			return _action_visual(1, MOTION.Clip.BEETLE_CROUCH, 1.0 - remaining / CROUCH_DURATION, direction)
+			var elapsed := CROUCH_DURATION - remaining
+			if elapsed < GATHER_POSE_DURATION:
+				return _action_visual(0, MOTION.Clip.BEETLE_GATHER, elapsed / GATHER_POSE_DURATION, direction)
+			return _action_visual(1, MOTION.Clip.BEETLE_CROUCH, inverse_lerp(GATHER_POSE_DURATION, CROUCH_DURATION, elapsed), direction)
 		State.POUNCE:
-			return _action_visual(2, MOTION.Clip.BEETLE_POUNCE, 1.0 - remaining / POUNCE_DURATION, direction)
+			var elapsed := POUNCE_DURATION - remaining
+			if is_on_floor() and elapsed > 0.16:
+				return _action_visual(2, MOTION.Clip.BEETLE_TOUCHDOWN, inverse_lerp(0.26, POUNCE_DURATION, elapsed), direction)
+			return _action_visual(2, MOTION.Clip.BEETLE_POUNCE, elapsed / 0.26, direction)
 		State.BURN:
+			if remaining <= BURN_DURATION:
+				return _action_visual(0, MOTION.Clip.IDLE, 0.0, direction)
 			var elapsed := LANDING_WARNING + BURN_DURATION - remaining
-			return _action_visual(2 if elapsed < LANDING_WARNING else 0, MOTION.Clip.BEETLE_LAND, elapsed / LANDING_WARNING, direction)
+			if elapsed < LAND_POSE_DURATION:
+				return _action_visual(2, MOTION.Clip.BEETLE_LAND, elapsed / LAND_POSE_DURATION, direction)
+			return _action_visual(2, MOTION.Clip.BEETLE_SPREAD, inverse_lerp(LAND_POSE_DURATION, LANDING_WARNING, elapsed), direction)
 	return _action_visual(0, MOTION.Clip.IDLE, 0.0, direction)
 
 func _draw() -> void:
-	var color := Color("#a35730")
-	if state == State.WARN:
-		color = Color("#ffdf85")
-	if _hurt_remaining > 0:
-		color = Color.WHITE
-	if _is_defeated:
-		color.a = clampf(_death_remaining / DEATH_ANIMATION_DURATION, 0, 1)
 	_draw_actor(2)
 	if state == State.BURN and not _is_defeated:
 		var warning := remaining > BURN_DURATION

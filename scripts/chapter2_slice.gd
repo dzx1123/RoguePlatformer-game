@@ -18,6 +18,7 @@ func _ready() -> void:
 	input_settings.load_settings()
 	tutorial_enabled = input_settings.get_tutorial_enabled()
 	super._ready()
+	player.set_reduced_effects_enabled(input_settings.get_reduced_effects_enabled())
 	input_settings.apply()
 
 func living_enemies() -> Array[RogueEnemy]:
@@ -90,6 +91,7 @@ func _spawn_enemy(spec: Dictionary) -> void:
 		_:
 			enemy = preload("res://scripts/rogue_enemy.gd").new()
 			enemy.directional_melee = bool(spec.get("directional_melee", false))
+			enemy.defend_patrol_lane = bool(spec.get("defend_patrol_lane", false))
 			if enemy.directional_melee:
 				enemy.directional_melee_floor_y = platforms[0].position.y
 	enemy.position = spec.position
@@ -292,7 +294,7 @@ func _draw_hud() -> void:
 	draw_string(font, Vector2(34, 690), actions + "R 重试 · P 暂停 · H 提示 · F2 重新开始", HORIZONTAL_ALIGNMENT_LEFT, -1, 15)
 
 func _draw_forge_background() -> void:
-	preload("res://scripts/forge_background_art.gd").draw_background(self, rooms[room_index].layout)
+	preload("res://scripts/forge_background_art.gd").draw_background(self, rooms[room_index].layout, EXIT_POSITION.x)
 	if rooms[room_index].reward == &"ritual":
 		# A cooling vessel beside the interaction point gives the event a world landmark.
 		var center := Vector2(1130, 602)
@@ -301,6 +303,20 @@ func _draw_forge_background() -> void:
 		draw_line(center + Vector2(-32, -24), center + Vector2(32, -24), Color("#77ead5"), 4)
 		draw_circle(center + Vector2(0, -44), 7, Color("#77ead5"))
 		draw_arc(center + Vector2(0, -44), 15, 0, TAU, 24, Color("#5e8290"), 1.5)
+
+func _platform_style(rect: Rect2) -> StringName:
+	var layout: StringName = rooms[room_index].layout
+	match layout:
+		&"court", &"water_market":
+			return &"cool"
+		&"walkway":
+			return &"walkway_descent" if rect == platforms.back() else &"iron"
+		&"cross_bridge", &"boss_threshold":
+			return &"iron"
+		&"furnace_bank":
+			if rect == platforms[2]:
+				return &"iron"
+	return &"basalt"
 
 func _uses_hall_background() -> bool:
 	return true
