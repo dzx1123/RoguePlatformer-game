@@ -1,6 +1,7 @@
 extends RefCounted
 
 const BASE := preload("res://scripts/chapter2_slice_catalog.gd")
+const FURNACE_WAITING_LANE := Vector2(541, 576)
 
 static func rooms() -> Array[Dictionary]:
 	var result := BASE.rooms()
@@ -14,13 +15,16 @@ static func rooms() -> Array[Dictionary]:
 		_room(32, "余烬夹道", &"ember_pass", &"clear", &"gold", [_beetle(660), _caster(980, 412)], "沿左侧三级台阶上行 · 从最高台落到右台接近投掷者"),
 		_room(33, "熔流试炼", &"ring", &"trial", &"rare", [], "在出口选择是否挑战 · 击败两波敌人可获稀有武器强化"),
 		_room(34, "冷却水庭", &"water_market", &"shop", &"shop", [], "从出口打开商店 · 最多购买一项，也可直接离开"),
-		_room(35, "三炉联动", &"furnace_bank", &"clear", &"upgrade", [_guard(700), _beetle(1050)], "左右炉口交替排热 · 踏上中台观察增援"),
+		_room(35, "三炉联动", &"furnace_bank", &"clear", &"upgrade", [
+			BASE._enemy(&"forge_sentinel", Vector2(700, 590), 626, 750),
+			BASE._enemy(&"ember_beetle", Vector2(1080, 598), 1004, 1220),
+		], "在中台左下的青灰踏板等冲撞 · 右炉冷却后再追甲虫"),
 	])
 	BASE.room_by_number(result, 29)["chest"] = Vector2(650, 388)
 	BASE.room_by_number(result, 30)["waves"] = [[_guard(690), BASE._directional_slime(900, 1080)]]
 	BASE.room_by_number(result, 33)["waves"] = [[_beetle(670), _beetle(1020)], [_guard(700), _caster(960, 490)]]
 	var furnace := BASE.room_by_number(result, 35)
-	furnace["waves"] = [[_caster(980, 497), _beetle(700)]]
+	furnace["waves"] = [[_caster(980, 497), BASE._enemy(&"ember_beetle", Vector2(700, 598), 630, 742)]]
 	furnace["heat"] = [Rect2(390, 580, 120, 40), Rect2(810, 580, 120, 40)]
 	furnace["heat_damage"] = true
 	return result

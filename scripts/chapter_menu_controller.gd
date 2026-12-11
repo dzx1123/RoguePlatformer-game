@@ -98,6 +98,7 @@ func _on_joy_connection_changed(_device: int, connected: bool) -> void:
 func _refresh_input_prompts() -> void:
 	_refresh_settings_key_buttons()
 	journey._refresh_reward_choice_prompts()
+	journey._refresh_test_result_prompt()
 	_pause_overview_button.text = "构筑总览  [%s]" % _get_action_prompt(&"build_overview")
 	_settings_controller_status_label.text = ("手柄：已连接 · 当前显示 Xbox 键位" if _using_controller_input else "手柄：已连接 · 按任意手柄键切换提示") if not Input.get_connected_joypads().is_empty() else "手柄：未连接 · Xbox 映射已启用"
 	_ensure_context_focus()
@@ -129,6 +130,8 @@ func _input(event: InputEvent) -> void:
 		return
 	journey.using_controller = _using_controller_input
 	_refresh_input_prompts()
+	if journey._handle_test_result_input(event):
+		return
 	if event.is_action_pressed(&"pause") and not event.is_echo():
 		_back_or_pause()
 		get_viewport().set_input_as_handled()

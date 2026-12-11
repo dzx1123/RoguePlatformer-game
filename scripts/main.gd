@@ -474,6 +474,10 @@ func _on_always_key_pressed(event: InputEventKey) -> void:
 			_close_build_overview()
 			get_viewport().set_input_as_handled()
 		return
+	if _flow_state.run_complete and event.keycode == KEY_ESCAPE:
+		_on_victory_title_pressed()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed(&"build_overview"):
 		if not _entry_flow_active and not _settings_overlay.visible:
 			_open_build_overview(_is_game_paused)
@@ -518,6 +522,8 @@ func _on_controller_cancel_pressed() -> void:
 		_close_settings()
 	elif _build_overview.visible:
 		_close_build_overview()
+	elif _flow_state.run_complete:
+		_on_victory_title_pressed()
 	elif _entry_flow_active and (_entry_overlay.get_node("DifficultyBack") as Button).visible:
 		_show_start_screen()
 	elif _is_game_paused:
@@ -609,14 +615,7 @@ func _ensure_context_focus() -> void:
 		return
 	if is_instance_valid(_upgrade_overlay) and _upgrade_overlay.visible:
 		if _flow_state.run_complete and is_instance_valid(_victory_restart_button):
-			var on_victory_cta := (
-				focus_owner == _victory_restart_button or focus_owner == _chapter2_button
-				or (
-					is_instance_valid(_victory_title_button)
-					and focus_owner == _victory_title_button
-				)
-			)
-			if not on_victory_cta:
+			if focus_owner != _victory_restart_button and focus_owner != _victory_title_button:
 				_victory_restart_button.grab_focus()
 			return
 		if _reward_view.is_choice_action(focus_owner) and focus_owner.is_visible_in_tree() and not (focus_owner as Button).disabled:
@@ -772,27 +771,17 @@ func _create_victory_summary() -> void:
 	_upgrade_victory_summary = Control.new()
 	_upgrade_victory_summary.name = "VictorySummary"
 	_upgrade_victory_summary.position = Vector2(50.0, 180.0)
-	_upgrade_victory_summary.size = Vector2(1020.0, 304.0)
+	_upgrade_victory_summary.size = Vector2(1020.0, 320.0)
 	_upgrade_victory_summary.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_upgrade_panel.add_child(_upgrade_victory_summary)
 
-	var headings: Array[String] = ["路线净化", "星屑结算", "最终武器"]
+	var headings: Array[String] = ["房间进度", "获得星屑", "最终武器"]
 	for stat_index: int in range(3):
 		var card := Panel.new()
 		card.name = "VictoryStat_%d" % stat_index
 		card.position = Vector2(10.0 + float(stat_index) * 340.0, 0.0)
 		card.size = Vector2(320.0, 190.0)
 		card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		card.add_theme_stylebox_override(
-			"panel",
-			_create_surface_style(
-				Color(0.018, 0.068, 0.086, 0.94),
-				Color(0.50, 0.92, 0.72, 0.72),
-				14,
-				2,
-				10
-			)
-		)
 		_upgrade_victory_summary.add_child(card)
 
 		var rule := ColorRect.new()
@@ -808,8 +797,6 @@ func _create_victory_summary() -> void:
 		heading.size = Vector2(280.0, 28.0)
 		heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		heading.text = headings[stat_index]
-		heading.add_theme_font_size_override("font_size", 14)
-		heading.add_theme_color_override("font_color", Color(0.62, 0.88, 0.76, 1.0))
 		heading.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(heading)
 
@@ -819,8 +806,6 @@ func _create_victory_summary() -> void:
 		value.size = Vector2(284.0, 52.0)
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		value.add_theme_font_size_override("font_size", 28)
-		value.add_theme_color_override("font_color", Color(0.94, 1.0, 0.96, 1.0))
 		value.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(value)
 
@@ -831,43 +816,35 @@ func _create_victory_summary() -> void:
 		detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		detail.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		detail.add_theme_font_size_override("font_size", 13)
-		detail.add_theme_color_override("font_color", Color(0.66, 0.80, 0.76, 1.0))
 		detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(detail)
 
 	var result_label := Label.new()
 	result_label.name = "VictoryResult"
 	result_label.position = Vector2(20.0, 198.0)
-	result_label.size = Vector2(980.0, 40.0)
+	result_label.size = Vector2(980.0, 48.0)
 	result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	result_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	result_label.add_theme_font_size_override("font_size", 16)
-	result_label.add_theme_color_override("font_color", Color(0.76, 0.92, 0.82, 1.0))
 	result_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_upgrade_victory_summary.add_child(result_label)
 
 	_victory_restart_button = Button.new()
 	_victory_restart_button.name = "VictoryRestart"
-	_victory_restart_button.position = Vector2(200.0, 246.0)
+	_victory_restart_button.position = Vector2(200.0, 258.0)
 	_victory_restart_button.size = Vector2(280.0, 54.0)
 	_victory_restart_button.focus_mode = Control.FOCUS_ALL
 	_victory_restart_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_victory_restart_button.add_theme_font_size_override("font_size", 18)
 	_victory_restart_button.pressed.connect(_on_victory_restart_pressed)
-	_style_victory_restart_button(_victory_restart_button)
 	_upgrade_victory_summary.add_child(_victory_restart_button)
 
 	_victory_title_button = Button.new()
 	_victory_title_button.name = "VictoryTitleReturn"
-	_victory_title_button.position = Vector2(540.0, 246.0)
+	_victory_title_button.position = Vector2(540.0, 258.0)
 	_victory_title_button.size = Vector2(280.0, 54.0)
 	_victory_title_button.focus_mode = Control.FOCUS_ALL
 	_victory_title_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_victory_title_button.add_theme_font_size_override("font_size", 18)
 	_victory_title_button.pressed.connect(_on_victory_title_pressed)
-	_style_victory_title_button(_victory_title_button)
 	_upgrade_victory_summary.add_child(_victory_title_button)
 	_chapter2_button = Button.new()
 	_chapter2_button.text = "第二章已完成"
@@ -876,25 +853,21 @@ func _create_victory_summary() -> void:
 	_chapter2_button.size = Vector2(340, 44)
 	_chapter2_button.pressed.connect(_start_chapter2_journey)
 	_upgrade_victory_summary.add_child(_chapter2_button)
-	_victory_restart_button.focus_neighbor_bottom = _victory_restart_button.get_path_to(_chapter2_button)
-	_victory_title_button.focus_neighbor_bottom = _victory_title_button.get_path_to(_chapter2_button)
-	_chapter2_button.focus_neighbor_top = _chapter2_button.get_path_to(_victory_restart_button)
-
-	_victory_restart_button.focus_neighbor_right = _victory_restart_button.get_path_to(_victory_title_button)
-	_victory_restart_button.focus_neighbor_left = _victory_restart_button.get_path_to(_victory_title_button)
+	_configure_horizontal_focus([_victory_restart_button, _victory_title_button])
 	_victory_restart_button.focus_next = _victory_restart_button.get_path_to(_victory_title_button)
-	_victory_title_button.focus_neighbor_left = _victory_title_button.get_path_to(_victory_restart_button)
-	_victory_title_button.focus_neighbor_right = _victory_title_button.get_path_to(_victory_restart_button)
+	_victory_restart_button.focus_previous = _victory_restart_button.focus_next
 	_victory_title_button.focus_next = _victory_title_button.get_path_to(_victory_restart_button)
+	_victory_title_button.focus_previous = _victory_title_button.focus_next
 
 	_upgrade_victory_summary.visible = false
 
 
 func _style_victory_restart_button(button: Button) -> void:
+	var contrast: bool = _settings.get_high_contrast_enabled()
 	button.add_theme_stylebox_override("normal", UI.surface(UI.ACCENT_SEAL, UI.ACCENT_SEAL))
 	button.add_theme_stylebox_override("hover", UI.surface(UI.ACCENT_SEAL.lightened(0.12), UI.TEXT_PRIMARY))
 	button.add_theme_stylebox_override("pressed", UI.surface(UI.ACCENT_SEAL.darkened(0.14), UI.ACCENT_SEAL))
-	var focus := UI.surface(Color.TRANSPARENT, UI.TEXT_PRIMARY, UI.CARD_RADIUS, 2, 8)
+	var focus := UI.surface(Color.TRANSPARENT, Color.WHITE if contrast else UI.TEXT_PRIMARY, UI.CARD_RADIUS, 3 if contrast else 2, 8)
 	focus.shadow_color = Color(UI.ACCENT_SEAL, 0.35)
 	button.add_theme_stylebox_override("focus", focus)
 	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
@@ -913,6 +886,7 @@ func _on_victory_restart_pressed() -> void:
 
 
 func _style_victory_title_button(button: Button) -> void:
+	var contrast: bool = _settings.get_high_contrast_enabled()
 	button.add_theme_stylebox_override(
 		"normal",
 		UI.surface(UI.BG_PANEL_ELEV, Color(UI.TEXT_SECONDARY, 0.5), UI.CARD_RADIUS, 1)
@@ -926,7 +900,7 @@ func _style_victory_title_button(button: Button) -> void:
 		"pressed",
 		UI.surface(UI.BG_DEEP, UI.TEXT_SECONDARY, UI.CARD_RADIUS, 1)
 	)
-	var focus := UI.surface(UI.BG_PANEL_ELEV, quiet_seal, UI.CARD_RADIUS, 2, 8)
+	var focus := UI.surface(UI.BG_PANEL_ELEV, Color.WHITE if contrast else quiet_seal, UI.CARD_RADIUS, 3 if contrast else 2, 8)
 	focus.shadow_color = Color(UI.ACCENT_SEAL, 0.20)
 	button.add_theme_stylebox_override("focus", focus)
 	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
@@ -953,15 +927,48 @@ func _configure_victory_summary(earned_shards: int, unlock_summary: String) -> v
 		_run_seed,
 	]
 	(shards_card.get_node("Value") as Label).text = "+%d" % maxi(0, earned_shards)
-	(shards_card.get_node("Detail") as Label).text = "写入失败，按交互键重试" if _settlement_retry_required else "已存入局外成长"
+	(shards_card.get_node("Detail") as Label).text = "旅程 %d + 通关 8" % maxi(0, earned_shards - 8)
 	(weapon_card.get_node("Value") as Label).text = player.get_weapon_name()
-	(weapon_card.get_node("Detail") as Label).text = "本局最终战斗流派"
+	(weapon_card.get_node("Detail") as Label).text = "本局共获 %d 层强化" % player.get_total_run_upgrade_count()
+	_update_victory_result(unlock_summary)
+	_apply_victory_accessibility()
+
+
+func _update_victory_result(unlock_summary: String) -> void:
 	var result_label: Label = _upgrade_victory_summary.get_node("VictoryResult") as Label
-	result_label.text = (
-		"%s · 已写入局外武器库" % unlock_summary
-		if not unlock_summary.is_empty()
-		else "路线记录已封存 · 可返回标题页查看累计局外进度"
-	)
+	var result := "生命 %d / %d · 剩余命数 %d / %d" % [player.get_current_health(), player.get_max_health(), _lives_remaining, MAX_RUN_LIVES]
+	if _settlement_retry_required:
+		result_label.text = "结算待完成 · %s" % result
+	elif unlock_summary.is_empty():
+		result_label.text = "星屑已入账 · %s" % result
+	else:
+		result_label.text = "%s\n星屑已入账 · %s" % [unlock_summary, result]
+
+
+func _apply_victory_accessibility() -> void:
+	var increment := 3 if _settings.get_large_text_enabled() else 0
+	var contrast: bool = _settings.get_high_contrast_enabled()
+	for index in range(3):
+		var card: Panel = _upgrade_victory_summary.get_node("VictoryStat_%d" % index)
+		var heading: Label = card.get_node("Heading")
+		var value: Label = card.get_node("Value")
+		var detail: Label = card.get_node("Detail")
+		heading.add_theme_font_size_override("font_size", 14 + increment)
+		value.add_theme_font_size_override("font_size", 28 + increment)
+		detail.add_theme_font_size_override("font_size", 13 + increment)
+		heading.add_theme_color_override("font_color", Color.WHITE if contrast else Color("#9ee0c2"))
+		value.add_theme_color_override("font_color", Color.WHITE if contrast else Color("#f0fff5"))
+		detail.add_theme_color_override("font_color", Color.WHITE if contrast else Color("#a8ccc2"))
+		var fill := UI.BG_DEEP if contrast else Color(0.018, 0.068, 0.086, 0.94)
+		var stroke := Color.WHITE if contrast else Color(0.50, 0.92, 0.72, 0.72)
+		card.add_theme_stylebox_override("panel", UI.surface(fill, stroke, 14, 2, 10))
+	var result: Label = _upgrade_victory_summary.get_node("VictoryResult")
+	result.add_theme_font_size_override("font_size", 16 + increment)
+	result.add_theme_color_override("font_color", Color.WHITE if contrast else Color("#c2ebd1"))
+	for button: Button in [_victory_restart_button, _victory_title_button]:
+		button.add_theme_font_size_override("font_size", 18 + increment)
+	_style_victory_restart_button(_victory_restart_button)
+	_style_victory_title_button(_victory_title_button)
 
 
 func _configure_reward_layer(mode: int) -> void:
@@ -1630,6 +1637,8 @@ func _apply_accessibility_presentation() -> void:
 	)
 	if is_instance_valid(_reward_view):
 		_reward_view.apply_accessibility()
+	if is_instance_valid(_upgrade_victory_summary) and _upgrade_victory_summary.is_visible_in_tree():
+		_apply_victory_accessibility()
 
 func _reset_bindings() -> void:
 	preload("res://scripts/run_menu_view.gd")._reset_bindings(self)
@@ -2608,9 +2617,7 @@ func _spawn_damage_number(
 	var number: Node2D = DAMAGE_NUMBER_SCRIPT.new() as Node2D
 	var is_skill_hit: bool = scale_multiplier > 1.05
 	var color_blind_enabled: bool = bool(_settings.call(&"get_color_blind_enabled"))
-	var accent := Color("#dffcff") if not is_skill_hit else Color("#ffd86c")
-	if color_blind_enabled:
-		accent = Color("#69d9ff") if not is_skill_hit else Color("#ffd166")
+	var accent := DamageNumber.hit_color(is_skill_hit, color_blind_enabled)
 	number.call(&"setup", damage_amount, accent, hit_position.x * 0.017 + rank_scale)
 	add_child(number)
 	number.global_position = hit_position + Vector2(0.0, -32.0)
@@ -2811,24 +2818,14 @@ func _refresh_choice_overlay_prompts() -> void:
 	):
 		return
 	if _flow_state.run_complete:
-		if is_instance_valid(_victory_restart_button):
-			var action_text := "重试结算" if _settlement_retry_required else "再来一局"
-			_victory_restart_button.text = (
-				"%s  [%s]" % [action_text, "A" if _using_controller_input else "Enter"]
-			)
-		if is_instance_valid(_victory_title_button):
-			_victory_title_button.text = (
-				"返回标题  [B]" if _using_controller_input else "返回标题  [Esc]"
-			)
+		_victory_restart_button.text = "重试结算" if _settlement_retry_required else "再来一局"
+		_victory_title_button.text = "返回标题"
 		_upgrade_hint.text = (
-			"已通过 %d 个房间。A 再来一局 · B 返回标题，或按 %s 快速开新局"
-			% [40, _get_action_prompt(&"restart")]
-			if _using_controller_input
-			else "已通过 %d 个房间。「再来一局」或「返回标题」，也可按 %s 开新局"
-			% [40, _get_action_prompt(&"restart")]
+			"方向键选择 · %s 确认 · %s 返回标题"
+			% (["A", "B"] if _using_controller_input else ["Enter", "Esc"])
 		)
 		if _settlement_retry_required:
-			_upgrade_hint.text = "本局结算尚未完成，可在此重试"
+			_upgrade_hint.text = "选择重试结算，或按 %s" % _get_action_prompt(&"interact")
 		return
 	if not _flow_state.choosing_upgrade or _upgrade_choices.size() < _upgrade_buttons.size():
 		return
@@ -3226,7 +3223,7 @@ func _finish_campaign_run() -> void:
 	var unlock_summary: String = _bank_run_progress(true)
 	_configure_reward_layer(RewardLayerMode.VICTORY)
 	_upgrade_overlay.visible = true
-	_upgrade_title.text = "月桥与铸庭 · 全程通关"
+	_upgrade_title.text = "月蚀回廊 · 全程通关"
 	_refresh_choice_overlay_prompts()
 	for button in _upgrade_buttons:
 		button.visible = false
@@ -3628,7 +3625,7 @@ func _update_ability_hud() -> void:
 
 
 func _cycle_weapon() -> void:
-	if _progression == null or _flow_state.choosing_upgrade or player.is_dead():
+	if _progression == null or _flow_state.choosing_upgrade or _flow_state.run_complete or player.is_dead():
 		return
 	var unlocked: Array[StringName] = _progression.get_unlocked_weapons()
 	if unlocked.size() <= 1:
@@ -3810,9 +3807,7 @@ func _retry_pending_settlement() -> void:
 	_refresh_entry_progress_summary()
 	_update_economy_hud()
 	if is_instance_valid(_upgrade_victory_summary) and _upgrade_victory_summary.visible:
-		var shards_card := _upgrade_victory_summary.get_node_or_null("VictoryStat_1") as Panel
-		if shards_card != null:
-			(shards_card.get_node("Detail") as Label).text = "已存入局外成长"
+		_update_victory_result(summary)
 
 
 func _settlement_pending() -> bool:
@@ -4384,6 +4379,7 @@ func _persist_continue_snapshot() -> void:
 		"lives": _lives_remaining,
 		"gold": _gold,
 		"run_shards": _run_shards,
+		"run_number": maxi(1, _run_number),
 		"weapon_id": String(player.get_weapon_id()),
 		"health": player.get_current_health(),
 		"max_health": player.get_max_health(),
@@ -4476,7 +4472,7 @@ func _continue_saved_run() -> bool:
 	if is_instance_valid(_tutorial):
 		_tutorial.hide_lesson()
 	_run_generation += 1
-	_run_number += 1
+	_run_number = maxi(1, int(snapshot.get("run_number", _run_number)))
 	_run_seed = int(snapshot.get("seed", 1))
 	_rng.seed = _run_seed
 	var rng_state_text := String(snapshot.get("rng_state", ""))

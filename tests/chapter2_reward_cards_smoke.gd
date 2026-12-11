@@ -60,6 +60,12 @@ func run_test():
 	scene._load_layout(19)
 	await process_frame
 	assert(not scene.overseer.show_world_health_bar and scene.campaign_presenter.boss_health_background.visible)
+	if not verify_healing_preview(scene):
+		quit(1)
+		return
+	if not await verify_maxed_clear_reward(scene):
+		quit(1)
+		return
 	scene.queue_free()
 	await process_frame
 	settings.set_reduced_effects_enabled(false)
@@ -73,6 +79,59 @@ func run_test():
 	SafeJsonStore.remove_dictionary(settings_path)
 	print("chapter2_reward_cards_smoke: PASS")
 	quit()
+
+func verify_healing_preview(scene: Node) -> bool:
+	var capped := maxed_build()
+	capped.erase(&"second_wind")
+	for room in [4, 13]:
+		var shop: bool = room == 13
+		scene._load_layout(room, true)
+		scene.claimed.erase(scene.rooms[room].id)
+		var maximum := 180
+		scene.player.restore_run_progression(capped, maximum - 10)
+		scene.gold = 40
+		scene._open_choice(&"shop" if shop else &"upgrade")
+		var button: Button = scene.reward_view._upgrade_buttons[0]
+		if scene.reward_cards.size() != 1 or scene.reward_cards[0].id != &"second_wind" or button.get_node("CardDescription").text != "恢复 10 点生命\n选择后 180 / 180 生命":
+			push_error("The healing card did not preview the capped recovery")
+			return false
+		button.pressed.emit()
+		var expected_gold: int = 24 if shop else 40
+		if scene.room_index != room + 1 or scene.player.get_current_health() != maximum or scene.gold != expected_gold:
+			push_error("The healing card did not apply the previewed recovery and price")
+			return false
+	return true
+
+func maxed_build() -> Dictionary:
+	var capped := {}
+	for upgrade in UpgradeCatalog.all_upgrades():
+		capped[upgrade.id] = upgrade.max_stacks
+	return capped
+
+func verify_maxed_clear_reward(scene: Node) -> bool:
+	scene._load_layout(4, true)
+	scene.claimed.erase(&"forge_25")
+	var capped := maxed_build()
+	scene.player.restore_run_progression(capped, 72)
+	for enemy: RogueEnemy in scene.living_enemies():
+		enemy.defeat()
+	await create_timer(0.80).timeout
+	scene.player.position = scene.EXIT_POSITION
+	if not scene.try_exit() or scene.reward_cards.size() != 1:
+		push_error("A maxed build opened an empty reward screen after clearing the room")
+		return false
+	var carry_health: int = scene.player.get_current_health()
+	var carry_gold: int = scene.gold
+	var button: Button = scene.reward_view._upgrade_buttons[0]
+	if not button.has_focus() or button.disabled or button.get_node("CardTitle").text != "继续旅程":
+		push_error("A maxed build must have a focused and usable Continue card")
+		return false
+	button.pressed.emit()
+	scene._select_reward_card(0)
+	if scene.room_index != 5 or scene.ritual_open or scene.player.get_current_health() != carry_health or scene.gold != carry_gold or scene.player.get_run_upgrade_counts() != capped:
+		push_error("Continuing after the upgrade pool was exhausted changed the build or resources")
+		return false
+	return true
 
 
 func verify_accessible_ritual(scene: Node, left: Button, right: Button) -> void:

@@ -1,6 +1,6 @@
 # 两章连续旅程接入
 
-更新：2026-11-21。
+更新：2026-12-08。
 
 ## 正式路线
 
@@ -20,6 +20,6 @@
 
 ## 验证
 
-`chapter2_campaign_smoke` 覆盖真实场景切换、跨章状态继承、入场后移动、JSON 检查点重建、困难敌人生命倍率、正式路线重试限制、死亡扣命后重开第一章和整局结算。`campaign_continue_migration_smoke` 覆盖共用继续档、旧档迁移和损坏恢复。
+`chapter2_campaign_smoke` 覆盖真实场景切换、跨章状态继承、入场后移动、JSON 检查点重建、困难敌人生命倍率、正式路线重试限制、死亡扣命后重开第一章和整局结算。`campaign_continue_migration_smoke` 覆盖共用继续档、旧档迁移和损坏恢复。`campaign_boss_to_boss_smoke` 从正式第 20 房检查点恢复，用移动、攻击和交互输入完成两场首领战及第 21–39 房。它验证同一轮次、生命、构筑和资源跨章，且第 40 房只记一次胜利和星屑。
 
 2026-09-18 的跨章原型曾以 `build/campaign-connected/EmberForge.exe` 和导出 PCK 验证，HUD 留档见 `test_output/chapter2_campaign_hud.png`。测试使用快速击败首领。进程在写入终态与局外入账之间中断后的补记、重复入账和写入失败重试由 `settlement_recovery_smoke` 覆盖。四十房人工连玩仍待验证。

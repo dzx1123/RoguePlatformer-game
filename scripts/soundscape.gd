@@ -170,6 +170,9 @@ const ENEMY_SLIME_SPLAT_SFX := [
 const ENEMY_CRUNCH_SFX: AudioStream = preload("res://assets/audio/gore_cc0/crunch.ogg")
 const FORGE_METAL_SFX := [preload("res://assets/audio/combat_cc0/impactMetal_medium_002.ogg")]
 const FORGE_TREMOR_SFX := [preload("res://assets/audio/combat_cc0/impactSoft_medium_003.ogg")]
+const FORGE_EMBER_WARNING_SFX := [preload("res://assets/audio/combat_cc0/impactGlass_light_002.ogg")]
+const FORGE_EMBER_IMPACT_SFX := [preload("res://assets/audio/combat_cc0/impactGlass_heavy_001.ogg")]
+const FORGE_SAMPLE_MIN_INTERVAL := 0.09
 
 var _player: AudioStreamPlayer
 var _player_attack_voices: Array[AudioStream] = []
@@ -183,6 +186,7 @@ const IMPACT_MIN_INTERVAL_MSEC := 80
 var _greatsword_swing_sfx: Array[AudioStream] = []
 var _flesh_cut_sfx: Array[AudioStream] = []
 var _last_impact_msec: int = -1000
+var _forge_sample_frames: Dictionary = {}
 var _sword_swing_sfx: Array[AudioStream] = []
 var _hit_sfx: Array[AudioStream] = []
 var _skill_sfx: Array[AudioStream] = []
@@ -585,12 +589,18 @@ func get_loaded_combat_sample_count() -> int:
 		+ _enemy_slime_hurt_sfx.size()
 		+ _goblin_attack_voices.size()
 		+ _goblin_hurt_voices.size()
+		+ _bat_attack_voices.size()
+		+ _bat_hurt_voices.size()
 		+ _slime_attack_voices.size()
 		+ _slime_hurt_voices.size()
 		+ _goblin_down_voices.size()
 		+ _slime_down_voices.size()
 		+ ENEMY_FLESH_BURST_SFX.size()
 		+ ENEMY_SLIME_SPLAT_SFX.size()
+		+ FORGE_METAL_SFX.size()
+		+ FORGE_TREMOR_SFX.size()
+		+ FORGE_EMBER_WARNING_SFX.size()
+		+ FORGE_EMBER_IMPACT_SFX.size()
 		+ 1
 	)
 
@@ -679,6 +689,17 @@ func _play_combat_sample(samples: Array, volume_db: float, pitch: float) -> void
 	var sample_index: int = int(floor(_music_time * 31.0 + float(_next_sfx_player))) % samples.size()
 	_play_on_player(_sfx_players[_next_sfx_player], samples, volume_db, pitch, sample_index)
 	_next_sfx_player = (_next_sfx_player + 1) % _sfx_players.size()
+
+
+func _play_forge_sample(cue: StringName, samples: Array, volume_db: float, pitch: float) -> void:
+	var frame := Engine.get_physics_frames()
+	var interval := ceili(FORGE_SAMPLE_MIN_INTERVAL * Engine.physics_ticks_per_second)
+	# Coalesce simultaneous hazards in mixed encounters without swallowing the
+	# next warning or impact in an authored volley.
+	if frame - int(_forge_sample_frames.get(cue, -interval)) < interval:
+		return
+	_forge_sample_frames[cue] = frame
+	_play_combat_sample(samples, volume_db, pitch)
 
 
 func _play_on_player(
@@ -1135,3 +1156,13 @@ func handle_enemy_sound(cue: StringName, is_boss: bool) -> void:
 			_play_combat_sample(_skill_sfx, -8.0, 0.58)
 		&"forge_pulse_hit":
 			_play_combat_sample(FORGE_TREMOR_SFX, -4.0, 0.50)
+		&"forge_ember_warning":
+			_play_forge_sample(cue, FORGE_EMBER_WARNING_SFX, -13.0, 1.20)
+		&"forge_ember_release":
+			_play_forge_sample(cue, _enemy_spit_sfx, -8.0, 0.82 if is_boss else 1.0)
+		&"forge_ember_impact":
+			_play_forge_sample(cue, FORGE_EMBER_IMPACT_SFX, -6.0 if is_boss else -8.0, 0.68 if is_boss else 0.82)
+		&"forge_beetle_landing":
+			_play_forge_sample(cue, _land_sfx, -11.0, 0.72)
+		&"forge_beetle_burn":
+			_play_forge_sample(cue, _enemy_spit_sfx, -11.0, 1.28)

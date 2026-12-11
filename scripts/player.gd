@@ -755,7 +755,7 @@ func apply_run_upgrade(upgrade_id: StringName) -> bool:
 				_weapon_base_cooldown * _run_attack_cooldown_multiplier
 			)
 		&"second_wind":
-			heal(35)
+			heal(UPGRADE_CATALOG.SECOND_WIND_HEAL)
 		&"resonant_focus", &"extended_guard":
 			configure_weapon(_weapon_id)
 		&"moon_expansion", &"moon_rupture", &"lunar_cycle", &"eclipse_guard":

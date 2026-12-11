@@ -59,7 +59,12 @@ func check_pulse_on_player() -> bool:
 	var passed: bool = scene.player.get_reduced_effects_enabled()
 	if passed:
 		# Probe a real side platform, the marked center of the room, and both lower lanes.
-		var lanes := [[Vector2(350, 480), false], [Vector2(640, 580), false], [Vector2(360, 580), true], [Vector2(970, 580), true]]
+		var lanes := [
+			[Vector2(350, 480), false], [Vector2(640, 580), false],
+			[Vector2(561, 580), true], [Vector2(563, 580), false],
+			[Vector2(717, 580), false], [Vector2(719, 580), true],
+			[Vector2(360, 580), true], [Vector2(970, 580), true],
+		]
 		for lane: Array in lanes:
 			if not await check_pulse_lane(scene, lane[0], lane[1]):
 				passed = false

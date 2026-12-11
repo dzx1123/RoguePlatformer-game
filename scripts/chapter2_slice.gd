@@ -313,6 +313,9 @@ func _platform_style(rect: Rect2) -> StringName:
 			return &"walkway_descent" if rect == platforms.back() else &"iron"
 		&"cross_bridge", &"boss_threshold":
 			return &"iron"
+		&"antechamber":
+			if rect == platforms[1]:
+				return &"iron"
 		&"furnace_bank":
 			if rect == platforms[2]:
 				return &"iron"

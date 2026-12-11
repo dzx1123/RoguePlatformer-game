@@ -67,6 +67,14 @@ static func draw_platform(canvas: Node2D, rect: Rect2, style: StringName = &"bas
 			canvas.draw_colored_polygon(points, palette.underside)
 			canvas.draw_line(points[0] + Vector2(5, 0), points[3], palette.brace, 1)
 
+static func draw_furnace_waiting_lane(canvas: Node2D, edges: Vector2, floor_y: float) -> void:
+	var rail := Rect2(edges.x, floor_y, edges.y - edges.x, 10.0)
+	var edge := Color("#91b7af")
+	canvas.draw_rect(rail, Color("#2c3d40"))
+	canvas.draw_line(rail.position, Vector2(rail.end.x, floor_y), edge, 2.0)
+	for x in [rail.position.x + 5.0, rail.end.x - 5.0]:
+		canvas.draw_circle(Vector2(x, floor_y + 5.0), 2.0, edge)
+
 static func _draw_crack(canvas: Node2D, p: Vector2, height: float) -> void:
 	var crack := PackedVector2Array([
 		p + Vector2(18, 10), p + Vector2(25, 15),

@@ -98,6 +98,9 @@ func run_test() -> void:
 	assert(vents.size() == 2 and scene._vent_phase(vents[0]) == scene.VentPhase.IDLE and scene._vent_phase(vents[1]) == scene.VentPhase.IDLE)
 	boss._physics_process(1.21)
 	assert(scene.overheat and scene.cycle == 0 and boss.state == boss.State.RECOVER)
+	assert(is_equal_approx(boss.status_window_fraction(), 1.0), "The recovery cue starts full")
+	boss._physics_process(0.55)
+	assert(is_equal_approx(boss.status_window_fraction(), 0.5), "The recovery cue runs on the attack clock")
 	scene.elapsed = 1.8
 	scene._physics_process(0.01)
 	assert(scene._vent_phase(vents[0]) == scene.VentPhase.WARNING and scene._vent_phase(vents[1]) == scene.VentPhase.IDLE)
@@ -115,8 +118,9 @@ func run_test() -> void:
 	scene._unhandled_key_input(key)
 	assert(scene.paused and not boss.is_physics_processing())
 	var before: float = scene.elapsed
+	var cue_before: float = boss.status_window_fraction()
 	scene._physics_process(10)
-	assert(scene.elapsed == before)
+	assert(scene.elapsed == before and boss.status_window_fraction() == cue_before)
 	scene._unhandled_key_input(key)
 	boss.set_physics_process(false)
 	verify_core_pulse(scene, boss, target)
@@ -140,11 +144,16 @@ func verify_core_pulse(scene: Node, boss: Variant, target: Target) -> void:
 	boss._physics_process(1.11)
 	boss._physics_process(0.46)
 	assert(boss.state == boss.State.PULSE_WARNING and boss.attack_index == 1, "The signature attack must open phase two's rotation")
+	assert(boss.status_window_fraction() == 0.0, "The counter cue must disappear when the next attack starts")
 	scene.elapsed = 2.5
 	scene._physics_process(0.01)
 	assert(scene.overheat and scene.heat_zones.is_empty(), "Alternating vents must yield to the signature warning")
 	assert(boss.core_pulse_hits(Vector2(300, 592)) and boss.core_pulse_hits(Vector2(1000, 592)))
 	assert(not boss.core_pulse_hits(Vector2(640, 592)), "The marked center is safe even on the floor")
+	var footing: Rect2 = boss.PULSE_SAFE_FOOTING
+	for x in range(int(boss.PULSE_SAFE_AREA.position.x), int(boss.PULSE_SAFE_AREA.end.x) + 1):
+		var in_footing: bool = x >= footing.position.x and x <= footing.end.x
+		assert(boss.core_pulse_hits(Vector2(x, 592)) != in_footing, "The drawn footing must account for the player's full body at both edges")
 	assert(not boss.core_pulse_hits(Vector2(300, 500)) and not boss.core_pulse_hits(Vector2(950, 488)), "Both side platforms and high jumps must be safe")
 	boss._physics_process(boss.PULSE_WARNING_DURATION - 0.12)
 	assert(target.hits == hits_before and boss.state == boss.State.PULSE_WARNING, "The signature warning must not deal damage")

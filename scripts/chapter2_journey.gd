@@ -3,6 +3,7 @@ extends "res://scripts/chapter2_full_slice.gd"
 const CHECKPOINT := preload("res://scripts/chapter2_continue_store.gd")
 const ROUTE_HINT_DURATION := 7.0
 const REWARD_KEYS := [KEY_1, KEY_2, KEY_3]
+const CONTINUE_WITHOUT_UPGRADE := &"continue_without_upgrade"
 const MARKED_UPPER_ROUTES: Array[StringName] = [&"cross_bridge", &"ember_pass", &"walkway", &"antechamber"]
 const REWARD_PORTAL_CONTEXT := {
 	&"ritual": ["选择冷却仪式", "仪式"],
@@ -20,6 +21,12 @@ var restoring := true
 var journey_ready := false
 var save_error := OK
 var return_panel: PanelContainer
+var _test_result: ColorRect
+var _test_result_heading: Label
+var _test_result_detail: Label
+var _test_result_hint: Label
+var _test_result_retry: Button
+var _test_replay_checkpoint: Dictionary = {}
 var campaign: Dictionary = {}
 var campaign_runtime: Dictionary = {}
 var resolving_campaign := false
@@ -33,6 +40,7 @@ var last_campaign_status := ""
 var route_hint_panel: Panel
 var route_hint_label: Label
 var _route_hint_remaining := 0.0
+var _route_hint_message := ""
 var room_portal: RoomExitPortal
 var entry_beam: RoomEntryBeam
 var portal_delay := -1.0
@@ -62,8 +70,12 @@ func _open_choice(kind: StringName) -> void:
 	reward_feedback.set_reduced_motion(input_settings.get_reduced_effects_enabled())
 	rng.seed = int(campaign.get("seed", 1)) * 100 + room_index
 	reward_cards.clear()
+	var all_upgrades_maxed := false
 	if kind == &"upgrade":
 		reward_cards = RunUpgradeService.pick_choices(player.get_weapon_id(), player.get_run_upgrade_counts(), rng)
+		all_upgrades_maxed = reward_cards.is_empty()
+		if all_upgrades_maxed:
+			reward_cards.append({"id": CONTINUE_WITHOUT_UPGRADE, "name": "继续旅程", "description": "当前武器可用的强化均已满层"})
 	elif kind == &"rare":
 		offered = _available_weapon_rares().slice(0, reward_view._upgrade_buttons.size())
 		reward_cards = offered.duplicate(true)
@@ -77,7 +89,9 @@ func _open_choice(kind: StringName) -> void:
 	_record_room_upgrade_offers(kind)
 	reward_view._flow_state.transition_to(RunFlowState.Phase.SHOP if kind == &"shop" else (RunFlowState.Phase.UPGRADE if kind in [&"upgrade", &"rare"] else RunFlowState.Phase.EVENT))
 	reward_view._upgrade_title.text = "选择一项强化" if kind == &"upgrade" else _choice_title(kind)
-	if kind == &"rare" and offered.is_empty():
+	if all_upgrades_maxed:
+		reward_view._upgrade_title.text = "战斗完成"
+	elif kind == &"rare" and offered.is_empty():
 		reward_view._upgrade_title.text = "熔流试炼完成 · 领取金币"
 	var ui := preload("res://scripts/ui_theme.gd")
 	var accent: Color = ui.ACCENT_GOLD if kind == &"shop" else (ui.ACCENT_MOON if kind in [&"upgrade", &"rare"] else ui.ACCENT_OMEN)
@@ -86,23 +100,36 @@ func _open_choice(kind: StringName) -> void:
 	reward_view._upgrade_rule.color = Color(accent, 0.40)
 	reward_view._upgrade_kicker.add_theme_color_override("font_color", Color(accent, 0.94))
 	reward_view._upgrade_kicker.text = "强化" if kind in [&"upgrade", &"rare"] else ("交易" if kind == &"shop" else "余烬铸庭")
+	if all_upgrades_maxed:
+		reward_view._upgrade_kicker.text = "余烬铸庭"
+	elif kind == &"supply":
+		reward_view._upgrade_kicker.text = "领取一项后进入第 40 房 · 铸庭监炉者"
 	for index in range(3):
 		var button: Button = reward_view._upgrade_buttons[index]
 		button.visible = index < reward_cards.size()
 		if not button.visible:
 			continue
 		var card := reward_cards[index]
+		if card.id == &"second_wind":
+			var current: int = player.get_current_health()
+			var maximum: int = player.get_max_health()
+			var recovery := mini(UpgradeCatalog.SECOND_WIND_HEAL, maximum - current)
+			card.description = "恢复 %d 点生命\n选择后 %d / %d 生命" % [recovery, current + recovery, maximum]
 		var unavailable_reason := _reward_card_unavailable_reason(card)
 		button.disabled = not unavailable_reason.is_empty()
 		var scope := "通用" if str(card.get("weapon", "")).is_empty() else WeaponCatalog.get_weapon_name(card.weapon) + "专属"
 		var footer := "%s · %d/%d 层" % [scope, card.get("current_stacks", 0), card.get("max_stacks", 1)]
 		if kind == &"shop":
 			footer = "%d 金币" % card.cost
-		elif kind not in [&"upgrade", &"rare"] or (kind == &"rare" and offered.is_empty()):
+		elif kind == &"supply":
+			footer = card.get("outcome_text", "")
+		elif all_upgrades_maxed or kind not in [&"upgrade", &"rare"] or (kind == &"rare" and offered.is_empty()):
 			footer = ""
 		var cost := button.get_node("CardCost") as Label
 		cost.text = unavailable_reason if button.disabled else str(card.get("cost_text", ""))
 		reward_view._set_upgrade_card_content(button, str(index + 1), str(card.get("rarity_name", "事件")), str(card.name), str(card.description), footer)
+		if kind == &"supply" and not footer.is_empty():
+			button.tooltip_text += "\n" + footer
 		reward_view._style_upgrade_card(button, card)
 	reward_view._upgrade_overlay.show()
 	_refresh_reward_choice_prompts()
@@ -115,7 +142,8 @@ func _record_room_upgrade_offers(kind: StringName) -> void:
 	var upgrades: Array[Dictionary] = []
 	match kind:
 		&"upgrade":
-			upgrades = reward_cards
+			if reward_cards[0].id != CONTINUE_WITHOUT_UPGRADE:
+				upgrades = reward_cards
 		&"toll", &"rare", &"shop":
 			upgrades = offered
 		&"supply":
@@ -150,16 +178,23 @@ func _event_reward_cards(kind: StringName) -> Array[Dictionary]:
 			var can_upgrade: bool = player.get_run_upgrade_count(&"vitality_rune") < int(vitality.max_stacks)
 			var heal_card := {
 				"id": "rest", "name": "恢复生命",
-				"description": "恢复 %d 生命\n补给后 %d/%d 生命" % [recovery, current_health + recovery, max_health] if recovery > 0 else "当前 %d/%d 生命" % [current_health, max_health],
+				"description": "恢复 %d 点生命" % recovery if recovery > 0 else "最多恢复 %d 点生命" % SUPPLY_HEAL,
+				"outcome_text": "入场生命 %d / %d" % [current_health + recovery, max_health] if recovery > 0 else "",
 				"unavailable_reason": "生命已满" if recovery == 0 else "",
 			}
 			var vitality_card := {
 				"id": "vitality_rune", "name": "生命铸纹",
-				"description": "生命上限 +20\n补给后 %d/%d 生命" % [current_health + 20, max_health + 20],
+				"description": "当前生命 +20\n生命上限 +20",
+				"outcome_text": "入场生命 %d / %d" % [current_health + 20, max_health + 20],
+			}
+			var gold_card := {
+				"id": "gold", "name": "领取金币",
+				"description": "金币 +%d，领取后 %d\n生命铸纹已满层" % [SUPPLY_GOLD, gold + SUPPLY_GOLD],
+				"outcome_text": "入场生命 %d / %d" % [current_health, max_health],
 			}
 			return [
 				heal_card,
-				vitality_card if can_upgrade else {"id": "gold", "name": "领取金币", "description": "生命铸纹已满层 · 金币 +15"},
+				vitality_card if can_upgrade else gold_card,
 			]
 		&"toll":
 			_choice_options(kind)
@@ -212,7 +247,9 @@ func _refresh_reward_choice_prompts() -> void:
 		hint = "点击商品或用方向键选择"
 	if choice_kind == &"shop":
 		reward_view.set_shop_exit_prompt(input_settings.get_action_prompt(&"interact", using_controller))
-		if not has_available_card:
+		if reward_cards.is_empty():
+			hint = "当前武器的强化已满层 · 可直接离开"
+		elif not has_available_card:
 			hint = "当前商品均无法购买"
 		hint = "金币 %d · %s" % [gold, hint]
 	reward_view._upgrade_hint.text = hint
@@ -236,13 +273,20 @@ func _select_reward_card(index: int) -> void:
 		else:
 			reward_feedback.present(&"relic", "遗物共鸣", last_reward, str(card.description), ui.ACCENT_MOON)
 	elif choice_kind == &"upgrade":
-		if not _can_claim(choice_kind) or not _grant_room_upgrade(card.id):
+		if not _can_claim(choice_kind):
+			return
+		if card.id == CONTINUE_WITHOUT_UPGRADE:
+			last_reward = "强化已满 · 继续前进"
+		elif _grant_room_upgrade(card.id):
+			last_reward = "已获得「%s」" % card.name
+			reward_feedback.present(&"relic", "遗物共鸣", last_reward, str(card.description), ui.ACCENT_MOON)
+		else:
 			return
 		claimed[rooms[room_index].id] = true
-		last_reward = "已获得「%s」" % card.name
-		reward_feedback.present(&"relic", "遗物共鸣", last_reward, str(card.description), ui.ACCENT_MOON)
 		_close_choice()
 		_advance_room()
+	elif choice_kind == &"branch":
+		choose_final_option(index)
 	else:
 		var purchase := choice_kind == &"shop"
 		_select_option(index)
@@ -396,6 +440,9 @@ func _write_checkpoint() -> void:
 
 func _load_layout(index: int, carry_health: bool = false) -> void:
 	portal_delay = -1
+	if is_instance_valid(_test_result):
+		_test_result.hide()
+	_test_replay_checkpoint = {}
 	if is_instance_valid(room_portal):
 		room_portal.queue_free()
 	room_portal = null
@@ -409,11 +456,15 @@ func _load_layout(index: int, carry_health: bool = false) -> void:
 		_queue_route_hint()
 
 func _advance_room() -> void:
+	var previous_checkpoint := checkpoint
 	super._advance_room()
 	if route_complete and not campaign.is_empty():
 		_resolve_campaign(true)
 	else:
 		_save_checkpoint()
+		if route_complete:
+			_test_replay_checkpoint = previous_checkpoint
+			_show_test_result(true)
 
 func choose_final_option(index: int) -> bool:
 	if choice_kind == &"supply" and index == 0 and _supply_recovery() == 0:
@@ -442,7 +493,7 @@ func _on_player_died() -> void:
 	if not campaign.is_empty():
 		_resolve_campaign(false)
 		return
-	last_reward = "挑战失败 · 从检查点重试将恢复检查点生命与构筑"
+	_show_test_result(false)
 
 func retry_room() -> void:
 	if not campaign.is_empty():
@@ -451,6 +502,16 @@ func retry_room() -> void:
 	if ritual_open or route_complete or paused:
 		return
 	restore_checkpoint(checkpoint)
+
+func _retry_test_result() -> void:
+	if not _test_result_visible():
+		return
+	last_reward = ""
+	if route_complete:
+		if restore_checkpoint(_test_replay_checkpoint):
+			_write_checkpoint()
+	else:
+		retry_room()
 
 func restart_slice() -> void:
 	# F2 must not erase a journey or create a free healing/reset exploit.
@@ -518,6 +579,10 @@ func _campaign_damage(amount: int, cause: StringName) -> void:
 
 func _physics_process(delta: float) -> void:
 	_sync_room_portal()
+	if _test_result_visible():
+		if Input.is_action_just_pressed(&"restart") and not Input.is_action_just_pressed(&"ui_accept"):
+			_retry_test_result()
+		return
 	if portal_delay >= 0:
 		if not paused:
 			portal_delay -= delta
@@ -615,25 +680,25 @@ func _connect_enemy_audio(enemy: RogueEnemy) -> void:
 func _on_shared_enemy_defeat(enemy: RogueEnemy) -> void:
 	portal_sound.play_enemy_defeat(enemy.is_boss(), enemy.get_enemy_family() == RogueEnemy.EnemyFamily.SLIME)
 
-func _spawn_impact_slash(enemy: RogueEnemy, facing: float, strength: float) -> void:
-	super._spawn_impact_slash(enemy, facing, strength)
-	preload("res://scripts/combat_hit_feedback.gd").apply(player, enemy, living_enemies(), strength > 1.0)
+func _spawn_impact_slash(enemy: RogueEnemy, facing: float, strength: float, damage_dealt: int = 0) -> void:
+	super._spawn_impact_slash(enemy, facing, strength, damage_dealt)
+	var skill_hit := strength > 1.0
+	preload("res://scripts/combat_hit_feedback.gd").apply(player, enemy, living_enemies(), skill_hit)
 	portal_sound.play_impact(enemy.get_enemy_family() == RogueEnemy.EnemyFamily.SLIME, enemy.is_boss(), enemy.is_night_bat())
+	if damage_dealt > 0 and input_settings.get_damage_numbers_enabled():
+		var accent := DamageNumber.hit_color(skill_hit, input_settings.get_color_blind_enabled())
+		var hit_position := enemy.global_position
+		var number := DamageNumber.new()
+		number.setup(damage_dealt, accent, hit_position.x * 0.017)
+		terrain.add_child(number)
+		number.global_position = hit_position + Vector2(0.0, -32.0)
 
-func _spawn_ember() -> void:
-	super._spawn_ember()
-	_scale_campaign_embers()
-
-func _spawn_boss_ember(origin: Vector2, target_position: Vector2) -> void:
-	super._spawn_boss_ember(origin, target_position)
-	_scale_campaign_embers()
-
-func _scale_campaign_embers() -> void:
-	if campaign.is_empty():
-		return
-	var profile := CombatBudget.create_profile(int(campaign.difficulty), 19, CombatBudget.NORMAL)
-	for ember in embers.get_children():
-		ember.damage = maxi(1, roundi(12 * float(profile.damage_multiplier)))
+func _add_ember(ember: EMBER_SCRIPT) -> void:
+	if not campaign.is_empty():
+		var profile := CombatBudget.create_profile(int(campaign.difficulty), 19, CombatBudget.NORMAL)
+		ember.damage = maxi(1, roundi(ember.damage * float(profile.damage_multiplier)))
+	ember.sound_requested.connect(portal_sound.handle_enemy_sound)
+	super._add_ember(ember)
 
 func _campaign_enemy_defeated(enemy: RogueEnemy) -> void:
 	campaign.run_shards = int(campaign.run_shards) + enemy.get_essence_reward()
@@ -694,20 +759,21 @@ func _branch_interaction_prompt() -> String:
 	return input_settings.get_action_prompt(&"interact", using_controller) + " 选择路线"
 
 func _completion_text() -> String:
-	return "第二章测试完成 · Esc 返回标题"
+	return ""
+
+func _draw_completion_panel() -> void:
+	pass
 
 func _draw() -> void:
 	super._draw()
 	var layout: StringName = rooms[room_index].layout
 	if layout in MARKED_UPPER_ROUTES and is_instance_valid(route_hint_panel) and route_hint_panel.visible:
 		_draw_upper_route_steps()
-	if route_complete:
-		draw_rect(Rect2(300, 355, 680, 75), Color("#19212b"))
-		draw_string(ThemeDB.fallback_font, Vector2(330, 390), "正式旅程可从标题页继续", HORIZONTAL_ALIGNMENT_LEFT, -1, 18)
 
 func _draw_upper_route_steps() -> void:
 	# Mark the ascents and the final drop to the caster's platform.
-	for index in range(1, platforms.size()):
+	var first_index := 1 if _route_hint_remaining > 0.0 else platforms.size() - 1
+	for index in range(first_index, platforms.size()):
 		var platform: Rect2 = platforms[index]
 		var point := platform.position + Vector2(32, 16)
 		var direction := -1.0 if index == platforms.size() - 1 else 1.0
@@ -718,6 +784,88 @@ func _draw_upper_route_steps() -> void:
 		])
 		draw_rect(Rect2(point - Vector2(13, 8), Vector2(26, 16)), MoonUI.BG_PANEL)
 		draw_polyline(arrow, MoonUI.ACCENT_MOON, 2.0, true)
+
+func _create_test_result_panel() -> void:
+	_test_result = ColorRect.new()
+	_test_result.name = "TestResult"
+	_test_result.size = ROOM_SIZE
+	_test_result.color = MoonUI.BG_VEIL
+	_test_result.z_index = 100
+	_test_result.hide()
+	campaign_hud.add_child(_test_result)
+	var sheet := RunHUDBuilder._panel(_test_result, "Sheet", Rect2(340, 231, 600, 248), MoonUI.ACCENT_MOON)
+	_test_result_heading = RunHUDBuilder._label(sheet, "Heading", Rect2(30, 18, 540, 48), MoonUI.TITLE, MoonUI.TEXT_PRIMARY)
+	_test_result_detail = RunHUDBuilder._label(sheet, "Detail", Rect2(30, 76, 540, 32), MoonUI.BODY, MoonUI.TEXT_SECONDARY)
+	_test_result_hint = RunHUDBuilder._label(sheet, "Controls", Rect2(30, 116, 540, 28), MoonUI.CAPTION, MoonUI.TEXT_SECONDARY)
+	for label in [_test_result_heading, _test_result_detail, _test_result_hint]:
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_test_result_retry = _test_result_button(sheet, "RetryRoom", "重试本房", Vector2(72, 164))
+	var title := _test_result_button(sheet, "ReturnTitle", "返回标题", Vector2(320, 164))
+	_test_result_retry.pressed.connect(_retry_test_result)
+	title.pressed.connect(return_to_menu)
+	for button in [_test_result_retry, title]:
+		var neighbor: Button = title if button == _test_result_retry else _test_result_retry
+		button.focus_neighbor_left = button.get_path_to(neighbor)
+		button.focus_neighbor_right = button.focus_neighbor_left
+		button.focus_next = button.focus_neighbor_left
+		button.focus_previous = button.focus_neighbor_left
+
+func _test_result_button(parent: Control, button_name: String, caption: String, point: Vector2) -> Button:
+	var button := Button.new()
+	button.name = button_name
+	button.text = caption
+	button.position = point
+	button.size = Vector2(208, 49)
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.add_theme_stylebox_override("normal", MoonUI.surface(MoonUI.BG_PANEL_ELEV))
+	button.add_theme_stylebox_override("hover", MoonUI.card(MoonUI.ACCENT_MOON, true))
+	button.add_theme_stylebox_override("pressed", MoonUI.surface(MoonUI.BG_DEEP, MoonUI.ACCENT_MOON))
+	parent.add_child(button)
+	return button
+
+func _show_test_result(completed: bool) -> void:
+	if not is_instance_valid(_test_result):
+		return
+	var title: String = rooms[room_index].title
+	_test_result_heading.text = "第 %d 房测试%s" % [room_index + 21, "完成" if completed else "失败"]
+	_test_result_detail.text = "%s · 重试会恢复本房的入场状态" % title
+	var increase := 2 if input_settings.get_large_text_enabled() else 0
+	var contrast := input_settings.get_high_contrast_enabled()
+	_test_result_heading.add_theme_font_size_override("font_size", MoonUI.TITLE + increase)
+	_test_result_detail.add_theme_font_size_override("font_size", MoonUI.BODY + increase)
+	_test_result_hint.add_theme_font_size_override("font_size", MoonUI.CAPTION + increase)
+	for label in [_test_result_detail, _test_result_hint]:
+		label.add_theme_color_override("font_color", Color.WHITE if contrast else MoonUI.TEXT_SECONDARY)
+	var focus_color := Color.WHITE if contrast else MoonUI.ACCENT_MOON
+	for button: Button in [_test_result_retry, _test_result.get_node("Sheet/ReturnTitle")]:
+		button.add_theme_stylebox_override("focus", MoonUI.surface(Color.TRANSPARENT, focus_color, MoonUI.CARD_RADIUS, 3 if contrast else 2))
+		button.add_theme_font_size_override("font_size", MoonUI.BODY + increase)
+	_test_result.show()
+	campaign_presenter.set_obscured(true)
+	_refresh_test_result_prompt()
+	_test_result_retry.grab_focus()
+
+func _test_result_visible() -> bool:
+	return is_instance_valid(_test_result) and _test_result.visible
+
+func _refresh_test_result_prompt() -> void:
+	if _test_result_visible():
+		_test_result_hint.text = "方向键选择 · A 确认 · B 返回" if using_controller else "方向键选择 · Enter 确认 · Esc 返回"
+
+func _handle_test_result_input(event: InputEvent) -> bool:
+	if not _test_result_visible() or event.is_echo():
+		return false
+	if event.is_action_pressed(&"pause") or event.is_action_pressed(&"ui_cancel"):
+		get_viewport().set_input_as_handled()
+		return_to_menu()
+		return true
+	if event.is_action_pressed(&"ui_accept"):
+		var button := get_viewport().gui_get_focus_owner() as Button
+		if is_instance_valid(button) and not button.disabled and _test_result.is_ancestor_of(button):
+			get_viewport().set_input_as_handled()
+			button.pressed.emit()
+			return true
+	return false
 
 func _create_campaign_hud() -> void:
 	campaign_hud = CanvasLayer.new()
@@ -744,6 +892,7 @@ func _create_campaign_hud() -> void:
 		preview_progression.load_progress()
 		preview_progression._unlocked_weapons = WeaponCatalog.all_weapon_ids()
 		campaign_runtime.progression = preview_progression
+		_create_test_result_panel()
 	campaign_hud.process_mode = Node.PROCESS_MODE_ALWAYS
 	chapter_menu = preload("res://scripts/chapter_menu_controller.gd").new()
 	add_child(chapter_menu)
@@ -794,10 +943,10 @@ func _queue_route_hint() -> void:
 	if room_number == 37:
 		match int(branch_choices.get(room_number, -1)):
 			0:
-				message = "已选上路 · 击败高台守卫\n清场后到右侧出口"
+				message = "已选上路 · 经左侧台阶登上中台\n躲冲撞，等守卫收招后反击"
 			1:
-				message = "已选下路 · 击败两只甲虫\n清场后到右侧出口"
-	route_hint_label.text = message
+				message = "已选下路 · 沿地面接近甲虫\n等灼烧消散后逐个反击"
+	_route_hint_message = message
 	_route_hint_remaining = ROUTE_HINT_DURATION if not message.is_empty() else 0.0
 	_update_route_hint(0.0)
 
@@ -805,11 +954,29 @@ func _update_route_hint(delta: float) -> void:
 	var can_show: bool = tutorial_enabled and not paused and not ritual_open and not route_complete and not player.is_dead()
 	if can_show:
 		_route_hint_remaining = maxf(0.0, _route_hint_remaining - delta)
-	var show_hint := can_show and _route_hint_remaining > 0.0
+	var context_hint := _walkway_descent_hint() if can_show else ""
+	var show_hint := can_show and (not context_hint.is_empty() or _route_hint_remaining > 0.0)
+	if show_hint:
+		var hint := _route_hint_message if context_hint.is_empty() else context_hint
+		if route_hint_label.text != hint:
+			route_hint_label.text = hint
 	if route_hint_panel.visible != show_hint:
 		route_hint_panel.visible = show_hint
 		if rooms[room_index].layout in MARKED_UPPER_ROUTES:
 			queue_redraw()
+
+func _walkway_descent_hint() -> String:
+	if rooms[room_index].layout != &"walkway" or not player.is_on_floor():
+		return ""
+	var casting_platform: Rect2 = platforms.back()
+	var feet: Vector2 = player.position + Vector2(0.0, RoguePlayer.BODY_FLOOR_OFFSET)
+	if feet.x < casting_platform.position.x or feet.x > casting_platform.end.x or absf(feet.y - casting_platform.position.y) > 3.0:
+		return ""
+	if (is_instance_valid(caster) and caster.get_current_health() > 0) or living_enemies().is_empty():
+		return ""
+	var down := input_settings.get_action_prompt(&"aim_down", using_controller)
+	var jump := input_settings.get_action_prompt(&"jump", using_controller)
+	return "从左侧银色踏板向下穿落\n按住 %s，再按 %s" % [down, jump]
 
 func _toggle_pause() -> void:
 	if route_complete or player.is_dead() or resolving_campaign:
@@ -855,7 +1022,7 @@ func _process(delta: float) -> void:
 	if last_reward != last_campaign_status:
 		campaign_presenter.set_status(last_reward)
 		last_campaign_status = last_reward
-	campaign_presenter.set_obscured(paused or ritual_open)
+	campaign_presenter.set_obscured(paused or ritual_open or _test_result_visible())
 	_update_route_hint(delta)
 	_update_wave_status()
 

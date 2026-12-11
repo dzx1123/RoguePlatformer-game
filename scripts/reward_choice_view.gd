@@ -239,8 +239,9 @@ func _style_upgrade_card(button: Button, choice: Dictionary) -> void:
 		title_label.add_theme_font_size_override("font_size", UI.HEADLINE + increment)
 		title_label.add_theme_color_override("font_color", disabled_text if button.disabled else primary_text)
 	if footer_label != null:
-		footer_label.add_theme_font_size_override("font_size", (UI.HEADLINE if _flow_state.shopping else UI.CAPTION) + increment)
-		footer_label.add_theme_color_override("font_color", disabled_text if button.disabled else (primary_text if contrast else Color(accent, 0.84)))
+		var shows_outcome := not str(choice.get("outcome_text", "")).is_empty()
+		footer_label.add_theme_font_size_override("font_size", (UI.HEADLINE if _flow_state.shopping or shows_outcome else UI.CAPTION) + increment)
+		footer_label.add_theme_color_override("font_color", disabled_text if button.disabled else (primary_text if contrast or shows_outcome else Color(accent, 0.84)))
 	var description_label: Label = button.get_node_or_null("CardDescription") as Label
 	if description_label != null:
 		description_label.add_theme_font_size_override("font_size", UI.BODY + increment)

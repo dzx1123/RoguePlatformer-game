@@ -80,6 +80,9 @@ func run_test() -> void:
 	scene._sync_room_portal()
 	assert(scene.room_portal.get_meta(&"badge_text") == "奖励")
 	assert(scene.room_portal.get_meta(&"prompt_text").ends_with("领取试炼奖励"))
+	if not await verify_walkway_descent_hint(scene):
+		quit(1)
+		return
 	if not await verify_walkway_exit(scene):
 		quit(1)
 		return
@@ -87,6 +90,39 @@ func run_test() -> void:
 	await process_frame
 	print("chapter2_portal_smoke: PASS")
 	quit()
+
+func verify_walkway_descent_hint(scene: Node) -> bool:
+	scene._load_layout(15, true)
+	await create_timer(1.0).timeout
+	var ledge: Rect2 = scene.platforms.back()
+	scene.caster.queue_free()
+	scene.player.position = Vector2(ledge.position.x + 33.0, ledge.position.y - 40.0)
+	scene._route_hint_remaining = 0.0
+	await create_timer(0.35).timeout
+	scene.using_controller = true
+	scene._update_route_hint(0.0)
+	if not scene.route_hint_panel.visible or not scene.route_hint_label.text.contains("A") or not scene.route_hint_label.text.contains("银色踏板"):
+		push_error("The walkway must show the controller descent directions even after the entry hint expires")
+		return false
+	scene.using_controller = false
+	var original_jump: Array = scene.input_settings._bindings["jump"]
+	scene.input_settings._bindings["jump"] = [KEY_U]
+	scene._update_route_hint(0.0)
+	scene.input_settings._bindings["jump"] = original_jump
+	if not scene.route_hint_label.text.contains("再按 U"):
+		push_error("The walkway descent directions did not follow the active keyboard binding")
+		return false
+	Input.action_press(&"aim_down")
+	Input.action_press(&"jump")
+	await physics_frame
+	await physics_frame
+	Input.action_release(&"aim_down")
+	Input.action_release(&"jump")
+	await create_timer(0.40).timeout
+	if scene.route_hint_panel.visible or scene.player.position.y < ledge.position.y:
+		push_error("The walkway hint must clear after dropping through the platform")
+		return false
+	return true
 
 func verify_walkway_exit(scene: Node) -> bool:
 	scene._load_layout(15, true)

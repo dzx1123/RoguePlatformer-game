@@ -44,8 +44,51 @@ func _run_test() -> void:
 
 	enemy.queue_free()
 	main.queue_free()
+	await process_frame
+	if not await _verify_forge_damage_numbers():
+		return
 	print("damage_feedback_smoke: PASS")
 	quit(0)
+
+
+func _verify_forge_damage_numbers() -> bool:
+	var settings_path := "res://test_output/forge_damage_%d.settings.json" % OS.get_process_id()
+	var settings := RogueSettingsStore.new(settings_path)
+	settings.set_damage_numbers_enabled(false)
+	var journey = load("res://scenes/Chapter2Journey.tscn").instantiate()
+	journey.persistence_enabled = false
+	journey.input_settings = RogueSettingsStore.new(settings_path)
+	root.add_child(journey)
+	journey._load_layout(2, true)
+	await create_timer(1.5).timeout
+	var enemy: RogueEnemy = journey.caster
+	var origin := enemy.position - Vector2(45.0, 0.0)
+	var health_before := enemy.get_current_health()
+	journey._attack_hit(origin, 1.0)
+	if enemy.get_current_health() >= health_before or _find_damage_number(journey.terrain) != null:
+		_fail("A real hit with the saved option disabled must deal damage without drawing a number")
+		return false
+	journey.chapter_menu._on_damage_numbers_toggled(true)
+	journey.input_settings.set_color_blind_enabled(true)
+	enemy._hurt_invulnerability_remaining = 0.0
+	enemy._current_health = 7
+	journey._attack_hit(origin, 1.0)
+	var number := _find_damage_number(journey.terrain)
+	if number == null:
+		_fail("Turning on damage numbers in chapter two did not show the next hit")
+		return false
+	var label := number.get_node("DamageLabel") as Label
+	if label.text != "7" or label.get_theme_color("font_color") != Color("#69d9ff"):
+		_fail("Chapter two's lethal hit omitted the actual health lost or accessible accent")
+		return false
+	journey._load_layout(3, true)
+	if _find_damage_number(journey.terrain) != null:
+		_fail("A damage number leaked into the next room")
+		return false
+	journey.queue_free()
+	await process_frame
+	SafeJsonStore.remove_dictionary(settings_path)
+	return true
 
 
 func _find_damage_number(main: Node2D) -> DamageNumber:

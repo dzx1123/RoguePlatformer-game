@@ -204,8 +204,8 @@ func _run_test() -> void:
 		return _fail("Victory reward summary did not expose its results and primary action")
 	var victory_result: Label = victory_summary.get_node("VictoryResult") as Label
 	main.call(&"_configure_victory_summary", 8, "")
-	if not victory_result.text.contains("路线记录已封存"):
-		return _fail("Victory summary without an unlock used the wrong fallback copy")
+	if not victory_result.text.contains("星屑已入账") or not victory_result.text.contains("剩余命数"):
+		return _fail("Victory summary without an unlock omitted the confirmed payout or lives")
 	main.call(&"_configure_victory_summary", 8, "解锁「影织双刃」")
 	if (
 		not victory_result.text.begins_with("解锁「影织双刃」")

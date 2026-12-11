@@ -33,7 +33,7 @@ func tap(event: InputEvent) -> void:
 	await process_frame
 
 func verify_early_hints(scene: Node) -> bool:
-	var topics := ["本房不伤人", "排热会伤人", "熔火弹锁定落点", "出口选择回血", "左侧台阶", "停下再反击"]
+	var topics := ["本房不伤人", "可走石台绕过", "熔火弹锁定落点", "出口选择回血", "左侧台阶", "停下再反击"]
 	var hint: Label = scene.route_hint_label
 	var font := hint.get_theme_font("font")
 	var large_font_size := MoonUI.CAPTION + 2
@@ -50,6 +50,17 @@ func verify_early_hints(scene: Node) -> bool:
 			if not check(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, large_font_size).x <= hint.size.x, "Room %d hint must fit with large text enabled" % (21 + index)):
 				return false
 	return true
+
+func verify_supply_outcome(button: Button, current_health: int, maximum: int) -> bool:
+	var footer: Label = button.get_node("CardFooter")
+	var forecast := "入场生命 %d / %d" % [current_health, maximum]
+	var font_size := footer.get_theme_font_size("font_size")
+	if not check(footer.text == forecast and button.tooltip_text.contains(forecast), "Supply forecast and tooltip must show the exact boss entry health"):
+		return false
+	if not check(font_size == MoonUI.HEADLINE + 2 and footer.get_theme_color("font_color") == Color.WHITE, "Supply forecast must remain prominent in large text and high contrast"):
+		return false
+	var font := footer.get_theme_font("font")
+	return check(font.get_string_size(forecast, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= footer.size.x, "Supply forecast must fit its card with large text enabled")
 
 func verify_full_health_supply(scene: Node) -> bool:
 	for capped in [false, true]:
@@ -68,8 +79,11 @@ func verify_full_health_supply(scene: Node) -> bool:
 		var useful_button: Button = scene.reward_view._upgrade_buttons[1]
 		if not check(heal_button.disabled and heal_button.get_node("CardCost").text == "生命已满" and root.gui_get_focus_owner() == useful_button, "The available supply must get focus and the blocked healing card must explain why"):
 			return false
-		var expected_description := "金币 +15" if capped else "补给后 %d/%d 生命" % [starting_health + 20, starting_health + 20]
+		var expected_description := "金币 +15，领取后 %d" % (starting_gold + 15) if capped else "当前生命 +20\n生命上限 +20"
 		if not check(useful_button.get_node("CardDescription").text.contains(expected_description), "The useful card must forecast its actual reward"):
+			return false
+		var expected_health := starting_health if capped else starting_health + 20
+		if not verify_supply_outcome(useful_button, expected_health, expected_health):
 			return false
 		var heal_key := InputEventKey.new()
 		heal_key.keycode = KEY_1
@@ -83,6 +97,8 @@ func verify_full_health_supply(scene: Node) -> bool:
 		scene._toggle_pause()
 		if not check(heal_button.disabled and root.gui_get_focus_owner() == useful_button, "Resuming must still focus the useful supply"):
 			return false
+		if not verify_supply_outcome(useful_button, expected_health, expected_health):
+			return false
 		if capped:
 			var confirm := InputEventJoypadButton.new()
 			confirm.button_index = JOY_BUTTON_Y
@@ -91,7 +107,6 @@ func verify_full_health_supply(scene: Node) -> bool:
 			var confirm := InputEventKey.new()
 			confirm.keycode = KEY_2
 			await tap(confirm)
-		var expected_health := starting_health if capped else starting_health + 20
 		if not check(scene.room_index == 19 and scene.checkpoint.health == expected_health and scene.player.get_current_health() == expected_health and scene.checkpoint.claimed.has(&"forge_39") and not scene.choose_final_option(1), "The chosen supply must be recorded exactly once before entering room 40"):
 			return false
 		if not check(scene.gold == starting_gold + (15 if capped else 0), "The capped vitality card must grant the stated gold"):
@@ -101,6 +116,8 @@ func verify_full_health_supply(scene: Node) -> bool:
 func run_test():
 	var scene = load("res://scenes/Chapter2Journey.tscn").instantiate()
 	scene.persistence_enabled = false
+	var settings_path := "res://test_output/chapter2_supply_%d.settings.json" % OS.get_process_id()
+	scene.input_settings = RogueSettingsStore.new(settings_path)
 	root.add_child(scene)
 	scene.tutorial_enabled = true
 	if not verify_early_hints(scene):
@@ -150,29 +167,39 @@ func run_test():
 		await create_timer(0.3).timeout
 		assert(enemy.position == position and not enemy.is_physics_processing())
 		scene._close_choice()
-	for choice in [0, 1]:
+	scene.input_settings.set_large_text_enabled(true)
+	scene.input_settings.set_high_contrast_enabled(true)
+	for test_case in range(3):
+		var choice := test_case % 2
 		scene._load_layout(18)
 		scene.claimed.erase(scene.rooms[18].id)
-		scene.player.set_current_health(30)
+		var maximum: int = scene.player.get_max_health()
+		var starting_health := maximum - 5 if test_case == 2 else 30
+		scene.player.set_current_health(starting_health)
 		await create_timer(1.8).timeout
 		await walk_to(scene, 1180)
 		if not check(scene.route_hint_label.text.contains("战前补给") and scene.room_portal.get_meta(&"prompt_text").ends_with("选择战前补给") and scene.room_portal.get_meta(&"badge_text") == "补给", "Room 39 portal must advertise the supply choice"):
 			return
 		await interact()
 		assert(scene.choice_kind == &"supply")
-		var maximum: int = scene.player.get_max_health()
-		if not check(scene.reward_cards[0].description.contains("补给后 70/%d 生命" % maximum) and scene.reward_cards[1].description.contains("补给后 50/%d 生命" % (maximum + 20)), "Both supply cards must forecast health when the player is wounded"):
+		var recovery := 5 if test_case == 2 else 40
+		var heal_button: Button = scene.reward_view._upgrade_buttons[0]
+		var vitality_button: Button = scene.reward_view._upgrade_buttons[1]
+		if not verify_supply_outcome(heal_button, starting_health + recovery, maximum) or not verify_supply_outcome(vitality_button, starting_health + 20, maximum + 20):
+			return
+		if not check(heal_button.get_node("CardDescription").text == "恢复 %d 点生命" % recovery and vitality_button.get_node("CardDescription").text.contains("当前生命 +20"), "Supply options must explain the actual health gained"):
 			return
 		scene.reward_view._upgrade_buttons[choice].pressed.emit()
 		assert(scene.room_index == 19 and scene.claimed.has(&"forge_39"))
 		if not check(scene.route_hint_label.text.contains("炉心震荡") and not is_instance_valid(scene.room_portal), "Room 40 must replace the supply hint and wait for the boss before offering the exit"):
 			return
-		assert(scene.player.get_current_health() == (70 if choice == 0 else 50))
+		assert(scene.player.get_current_health() == starting_health + (recovery if choice == 0 else 20))
 		assert(scene.player.get_max_health() == maximum + (20 if choice == 1 else 0))
 		assert(not scene.choose_final_option(choice))
 	if not await verify_full_health_supply(scene):
 		return
 	scene.queue_free()
 	await process_frame
+	SafeJsonStore.remove_dictionary(settings_path)
 	print("chapter2_final_choices_smoke: PASS")
 	quit()

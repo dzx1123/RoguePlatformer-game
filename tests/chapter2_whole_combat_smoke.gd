@@ -21,6 +21,12 @@ func run_test() -> void:
 		fixture = LIGHT_BUILD
 	elif "vitality_build" in OS.get_cmdline_user_args():
 		fixture = VITALITY_BUILD
+	if "hard" in OS.get_cmdline_user_args():
+		fixture = fixture.duplicate()
+		fixture.difficulty = CombatBudget.HARD
+	elif "easy" in OS.get_cmdline_user_args():
+		fixture = fixture.duplicate()
+		fixture.difficulty = CombatBudget.EASY
 	for weapon in weapons:
 		if not await play_chapter(weapon, fixture):
 			quit(1)
@@ -37,7 +43,10 @@ func play_chapter(weapon: StringName, fixture: Dictionary) -> bool:
 	var store: RunContinueStore = run.store
 	var progression: ProgressionStore = run.progression
 	var telemetry: RunTelemetry = run.telemetry
+	var completed_before: int = telemetry.get_current_run_snapshot().rooms.size()
+	var run_number := int(journey.campaign.run_number)
 	var expected_choices: Dictionary = {}
+	var expected_shards := 0
 	for room in range(21, 41):
 		await create_timer(1.8).timeout
 		var starting_health: int = journey.player.get_current_health()
@@ -55,6 +64,7 @@ func play_chapter(weapon: StringName, fixture: Dictionary) -> bool:
 		if room == 37 and not await choose_branch(journey, int(weapon != WeaponCatalog.SWORD)):
 			return false
 		if room == 40:
+			expected_shards = int(journey.campaign.run_shards) + journey.overseer.get_essence_reward() + 8
 			if not await BOSS_COMBAT.clear_boss(journey):
 				return false
 		elif not await clear_encounter(journey, true):
@@ -86,13 +96,24 @@ func play_chapter(weapon: StringName, fixture: Dictionary) -> bool:
 	var main := current_scene
 	if not is_instance_valid(main) or not main.scene_file_path.ends_with("Main.tscn") or not main._flow_state.run_complete:
 		return fail("The final exit did not reach official settlement")
-	if main._lives_remaining != INITIAL_LIVES or main.player.get_weapon_id() != weapon or main._run_seed != starting_seed:
-		return fail("The chapter did not preserve lives, weapon, and seed through victory")
-	if FileAccess.file_exists(continue_path) or progression.get_runs_completed() != 1 or progression.get_meta_shards() <= INITIAL_SHARDS:
-		return fail("Victory did not consume the checkpoint and bank progression exactly once")
+	if main._lives_remaining != INITIAL_LIVES or main.player.get_weapon_id() != weapon or main._run_seed != starting_seed or main._run_number != run_number:
+		return fail("The chapter did not preserve lives, weapon, seed, and run number through victory")
+	if main._selected_difficulty != starting_difficulty:
+		return fail("Victory did not preserve the saved difficulty")
+	var finished_slot := STORE.new(continue_path, true, "")
+	var disk_progression := ProgressionStore.new(progression_path)
+	if finished_slot.load_snapshot() or not disk_progression.load_progress():
+		return fail("Victory left a continue file or did not write progression")
+	if progression.get_runs_completed() != 1 or disk_progression.get_runs_completed() != 1:
+		return fail("Victory was not recorded exactly once")
+	if disk_progression.get_meta_shards() != expected_shards:
+		return fail("Victory banked %d shards instead of %d" % [disk_progression.get_meta_shards(), expected_shards])
 	var history := telemetry.get_history()
-	if history.size() != 1 or not history[0].victory or history[0].rooms.size() != 20:
+	if history.size() != 1 or not history[0].victory or history[0].rooms.size() != completed_before + 20:
 		return fail("Telemetry did not record one victory with all 20 rooms")
+	for index in range(20):
+		if int(history[0].rooms[completed_before + index].room_number) != index + 21:
+			return fail("Second chapter telemetry lost the room order")
 	if not check_reward_telemetry(history[0], expected_choices):
 		return false
 	print("Whole chapter / %s: official victory, %d damage, %d lives remaining" % [weapon, history[0].damage_taken, main._lives_remaining])

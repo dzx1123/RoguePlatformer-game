@@ -17,6 +17,7 @@ var hammer_rect := Rect2()
 var hit_spent := false
 var second_ember := false
 var show_world_health_bar := true
+var display_settings: RogueSettingsStore
 const LEFT := 180.0
 const RIGHT := 1100.0
 const CHARGE_SPEED := 420.0
@@ -39,7 +40,12 @@ const OVERLOAD_DURATION := 1.2
 const PULSE_WARNING_DURATION := 1.25
 const PULSE_IMPACT_DURATION := 0.24
 const PULSE_DAMAGE := 19
+const TARGET_HALF_SIZE := Vector2(18, 28)
 const PULSE_SAFE_AREA := Rect2(544, 555, 192, 65)
+const PULSE_SAFE_FOOTING := Rect2(
+	PULSE_SAFE_AREA.position.x + TARGET_HALF_SIZE.x, PULSE_SAFE_AREA.position.y,
+	PULSE_SAFE_AREA.size.x - TARGET_HALF_SIZE.x * 2.0, PULSE_SAFE_AREA.size.y
+)
 const PULSE_AREAS: Array[Rect2] = [
 	Rect2(0, PULSE_SAFE_AREA.position.y, PULSE_SAFE_AREA.position.x, PULSE_SAFE_AREA.size.y),
 	Rect2(PULSE_SAFE_AREA.end.x, PULSE_SAFE_AREA.position.y, 1280.0 - PULSE_SAFE_AREA.end.x, PULSE_SAFE_AREA.size.y),
@@ -69,7 +75,15 @@ func core_pulse_hits(target_position: Vector2) -> bool:
 	return false
 
 func _target_body_at(target_position: Vector2) -> Rect2:
-	return Rect2(target_position - Vector2(18, 28), Vector2(36, 56))
+	return Rect2(target_position - TARGET_HALF_SIZE, TARGET_HALF_SIZE * 2.0)
+
+func status_window_fraction() -> float:
+	if _is_defeated:
+		return 0.0
+	match state:
+		State.SHIFT: return clampf(remaining / OVERLOAD_DURATION, 0.0, 1.0)
+		State.RECOVER: return clampf(remaining / RECOVERY_DURATION, 0.0, 1.0)
+	return 0.0
 
 func _ready() -> void:
 	super._ready()
@@ -308,16 +322,29 @@ func _draw() -> void:
 		_draw_forge_health()
 	if _is_defeated:
 		return
-	if state == State.SHIFT:
+	if state == State.SHIFT and not (display_settings != null and display_settings.get_reduced_effects_enabled()):
 		var progress := 1.0 - remaining / OVERLOAD_DURATION
 		var core := Vector2(locked_facing * 12, -66)
 		var band := Color(1.0, 0.62, 0.28, sin(progress * PI) * 0.85)
 		draw_arc(core, 20.0 + 22.0 * progress, 0.0, TAU, 24, band, 2.0, true)
 	if state in [State.SHIFT, State.RECOVER]:
-		var tint := Color("#ffcb76") if state == State.SHIFT else Color("#83d9d3")
-		if _hurt_remaining > 0:
-			tint = Color.WHITE
-		draw_string(ThemeDB.fallback_font, Vector2(-60, -112), "核心过载 · 换位" if state == State.SHIFT else "反击窗口", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, tint)
+		_draw_status_window()
+
+func _draw_status_window() -> void:
+	var shifting := state == State.SHIFT
+	var contrast := display_settings != null and display_settings.get_high_contrast_enabled()
+	var large_text := display_settings != null and display_settings.get_large_text_enabled()
+	var accent := Color("#ffcb76") if shifting else Color("#9ce8e2")
+	var panel := Rect2(-86, -184, 172, 38)
+	draw_rect(panel, Color("#111921") if contrast else Color("#161e25"))
+	draw_rect(panel, accent, false, 2.0 if contrast else 1.5)
+	var text_color := Color.WHITE if contrast else accent
+	var cue := "核心过载 · 换位" if shifting else "反击窗口"
+	draw_string(ThemeDB.fallback_font, panel.position + Vector2(0, 24), cue, HORIZONTAL_ALIGNMENT_CENTER, panel.size.x, 20 if large_text else 17, text_color)
+	var rail := Rect2(panel.position + Vector2(6, 31), Vector2(panel.size.x - 12, 3))
+	draw_rect(rail, Color(accent, 0.24))
+	rail.size.x *= status_window_fraction()
+	draw_rect(rail, accent)
 
 func _draw_hammer_area() -> void:
 	var area := Rect2(hammer_rect.position - position, hammer_rect.size)

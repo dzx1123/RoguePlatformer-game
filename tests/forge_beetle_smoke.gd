@@ -45,16 +45,17 @@ func run_test() -> void:
 	for frame in range(5):
 		await physics_frame
 		enemy._physics_process(0.016)
-	enemy.state = enemy.State.POUNCE
-	enemy.remaining = 0
-	var landing_x: float = enemy.position.x
-	enemy._physics_process(0.016)
-	assert(enemy.state == enemy.State.BURN and is_equal_approx(enemy.position.x, landing_x), "Landing transition must stop horizontal movement")
+	if not await verify_landing(enemy):
+		quit(1)
+		return
 	ground.queue_free()
 	enemy.remaining = enemy.BURN_DURATION
 	target.position = enemy.position + Vector2(80, 0)
 	enemy._try_burn()
 	assert(target.hits == 0, "Outside ring must be safe")
+	target.position = enemy.position + Vector2(0, enemy.BODY_FLOOR_OFFSET + 1.0)
+	enemy._try_burn()
+	assert(target.hits == 0, "Below the platform must be safe")
 	target.position = enemy.position
 	enemy._try_burn()
 	enemy._try_burn()
@@ -73,3 +74,32 @@ func run_test() -> void:
 	await process_frame
 	print("forge_beetle_smoke: PASS")
 	quit()
+
+func verify_landing(enemy: Node) -> bool:
+	var takeoff: Vector2 = enemy.position
+	enemy.state = enemy.State.WARN
+	enemy.remaining = 0.0
+	enemy._hurt_remaining = 0.0
+	const STEP := 1.0 / 60.0
+	var left_floor := false
+	for frame in range(40):
+		await physics_frame
+		enemy._physics_process(STEP)
+		if not enemy.is_on_floor():
+			left_floor = true
+			continue
+		if not left_floor:
+			continue
+		if enemy.state != enemy.State.BURN:
+			push_error("Beetle touched down at %.2fs (x moved %.1f) but still uses the pounce state" % [(frame + 1) * STEP, enemy.position.x - takeoff.x])
+			return false
+		var landing_x: float = enemy.position.x
+		await physics_frame
+		enemy._physics_process(STEP)
+		if not is_equal_approx(enemy.position.x, landing_x) or enemy.remaining <= enemy.BURN_DURATION:
+			push_error("Beetle landing must establish the warning and stop horizontal movement")
+			return false
+		print("Beetle pounce touched down and posted the warning at %.2fs (x moved %.1f)" % [(frame + 1) * STEP, landing_x - takeoff.x])
+		return true
+	push_error("Beetle did not complete a physical pounce")
+	return false

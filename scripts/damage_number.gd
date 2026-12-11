@@ -11,6 +11,10 @@ var _accent := Color("#dffcff")
 var _drift: float = 0.0
 var _label: Label
 
+static func hit_color(skill_hit: bool, color_blind: bool) -> Color:
+	if color_blind:
+		return Color("#ffd166") if skill_hit else Color("#69d9ff")
+	return Color("#ffd86c") if skill_hit else Color("#dffcff")
 
 func setup(amount: int, accent: Color = Color("#dffcff"), drift_seed: float = 0.0) -> void:
 	_amount = maxi(1, amount)

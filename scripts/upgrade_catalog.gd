@@ -2,6 +2,8 @@ extends RefCounted
 
 class_name UpgradeCatalog
 
+const SECOND_WIND_HEAL := 35
+
 enum Rarity {
 	COMMON,
 	RARE,
@@ -18,7 +20,7 @@ static func all_upgrades() -> Array[Dictionary]:
 		_upgrade(&"battle_rhythm", "战斗节奏", "普通攻击冷却缩短 12%", 4),
 		_upgrade(&"resonant_focus", "共鸣聚焦", "主动技能冷却缩短 14%", 4),
 		_upgrade(&"extended_guard", "延展剑势", "普通攻击范围增加 10%", 3),
-		_upgrade(&"second_wind", "再生气息", "立即恢复 35 点生命", 3),
+		_upgrade(&"second_wind", "再生气息", "立即恢复 %d 点生命" % SECOND_WIND_HEAL, 3),
 		_upgrade(
 			&"moon_expansion",
 			"满月扩张",

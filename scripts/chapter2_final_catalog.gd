@@ -7,8 +7,8 @@ static func rooms() -> Array[Dictionary]:
 	var result := MID.rooms()
 	result.append_array([
 		MID._room(36, "停炉栈道", &"walkway", &"clear", &"gold", [MID._caster(950, 480), BASE._directional_slime(550, 720), BASE._directional_slime(1040, 1180)], "沿左侧台阶先清投掷者 · 从台面左侧向下穿落，逐个处理史莱姆"),
-		MID._room(37, "逆火环廊", &"ring", &"branch", &"gold", [], "在左侧路标选择路线 · 上路守卫，下路双甲虫"),
-		MID._room(38, "铸庭前室", &"antechamber", &"clear", &"gold", [MID._guard(620), MID._caster(975, 452), MID._beetle(1040)], "从高台绕过守卫和甲虫 · 先处理右上方的投掷者"),
+		MID._room(37, "逆火环廊", &"ring", &"branch", &"gold", [], "在左侧路标选择路线 · 上台战守卫，走地面战双甲虫"),
+		MID._room(38, "铸庭前室", &"antechamber", &"clear", &"gold", [MID._guard(620), MID._caster(975, 452), MID._beetle(1040)], "走高台先清投掷者 · 走地面可跳上左侧矮台躲冲撞"),
 		MID._room(39, "监炉门前", &"boss_threshold", &"event", &"supply", [], "前往出口领取战前补给 · 下一房对阵铸庭监炉者"),
 		MID._room(40, "监炉核心", &"core", &"boss", &"chapter", [BASE._enemy(&"forge_overseer", Vector2(870, 590))], "锤击和冲撞后可反击 · 炉心震荡时跳起或站进安全区"),
 	])

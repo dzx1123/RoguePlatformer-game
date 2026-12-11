@@ -11,6 +11,7 @@ func capture(name: String) -> void:
 	if "capture" not in OS.get_cmdline_user_args():
 		return
 	root.mode = Window.MODE_WINDOWED
+	root.borderless = true
 	root.size = Vector2i(1280, 720)
 	await create_timer(0.5).timeout
 	await RenderingServer.frame_post_draw
@@ -100,11 +101,25 @@ func run_test() -> void:
 	journey = current_scene
 	assert(journey.room_index == 17 and journey.campaign.is_empty() and not journey.persistence_enabled)
 	assert(FileAccess.get_file_as_bytes(SAVE) == saved_story, "Room selection must not update the official slot")
-	journey.return_to_menu()
+	await verify_failed_test(journey)
 	await process_frame
 	await process_frame
 	main = current_scene
+	assert(main.scene_file_path.ends_with("Main.tscn"))
+	assert(FileAccess.get_file_as_bytes(SAVE) == saved_story, "Retry or B from a failed test must preserve the formal save")
+	main._show_start_screen(false)
+	main._chapter2_room_picker.get_popup().id_pressed.emit(40)
+	await process_frame
+	await process_frame
+	journey = current_scene
+	assert(journey.room_index == 19 and journey.campaign.is_empty())
+	await verify_completed_test(journey)
+	await process_frame
+	await process_frame
+	assert(FileAccess.get_file_as_bytes(SAVE) == saved_story, "Completed room replay and return must preserve the formal save")
+	main = current_scene
 	assert(main._continue_button.is_visible_in_tree())
+	assert(root.gui_get_focus_owner() == main._continue_button)
 	main._continue_button.pressed.emit()
 	assert(not paused and main.get_run_seed() == SEED and main._current_room_index == 0)
 	assert(main.player.get_current_health() == 67 and main._gold == 81)
@@ -114,3 +129,57 @@ func run_test() -> void:
 	assert(store.clear_snapshot() == OK)
 	print("chapter2_game_entry_smoke: PASS")
 	quit()
+
+func verify_failed_test(journey: Node) -> void:
+	journey.input_settings._bindings["restart"] = [KEY_T]
+	journey.input_settings.apply()
+	journey.player.set_current_health(26)
+	journey.player._die(Vector2.ZERO, &"test")
+	assert(journey._test_result_visible() and journey._test_result_heading.text == "第 38 房测试失败")
+	assert(root.gui_get_focus_owner() == journey._test_result_retry)
+	await capture("dec10_chapter2_test_failure")
+	var retry := InputEventKey.new()
+	retry.keycode = KEY_T
+	await tap(retry)
+	assert(not journey.player.is_dead() and journey.player.get_current_health() == 100)
+	assert(not journey._test_result_visible() and journey.room_index == 17)
+	journey.player._die(Vector2.ZERO, &"test")
+	var back := InputEventJoypadButton.new()
+	back.button_index = JOY_BUTTON_B
+	await tap(back)
+
+func verify_completed_test(journey: Node) -> void:
+	var entry_gold: int = journey.gold
+	var boss_id: int = journey.overseer.get_instance_id()
+	await finish_test_boss(journey)
+	assert(journey._test_result_visible() and journey._test_result_heading.text == "第 40 房测试完成")
+	assert(journey.checkpoint_store.get_snapshot().completed)
+	await capture("dec10_chapter2_test_completion")
+	var replay := InputEventJoypadButton.new()
+	replay.button_index = JOY_BUTTON_A
+	await tap(replay)
+	assert(journey.room_index == 19 and not journey.route_complete and not journey._test_result_visible(), "A must replay the completed room from the focused button")
+	assert(journey.gold == entry_gold and journey.overseer.get_instance_id() != boss_id)
+	assert(not journey.checkpoint_store.get_snapshot().completed)
+	await finish_test_boss(journey)
+	var back := InputEventKey.new()
+	back.keycode = KEY_ESCAPE
+	await tap(back)
+
+func finish_test_boss(journey: Node) -> void:
+	journey.overseer.receive_player_attack(journey.overseer.position, 1.0, 99999)
+	journey.overseer._physics_process(2.0)
+	await process_frame
+	await physics_frame
+	journey.player.position = journey.EXIT_POSITION
+	assert(journey.try_exit() and journey.route_complete)
+
+func tap(event: InputEvent) -> void:
+	event.set("pressed", true)
+	Input.parse_input_event(event)
+	await physics_frame
+	await physics_frame
+	var release := event.duplicate() as InputEvent
+	release.set("pressed", false)
+	Input.parse_input_event(release)
+	await process_frame

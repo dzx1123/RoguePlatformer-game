@@ -32,6 +32,9 @@ func run_test() -> void:
 	target.position.x = 100
 	miss.advance(1.53)
 	assert(target.hits == 1, "Moving out must evade locked impact")
+	if not verify_platform_blast(target):
+		quit(1)
+		return
 	target.position = Vector2.ZERO
 	if not await verify_cast_cancellation(target):
 		quit(1)
@@ -42,6 +45,25 @@ func run_test() -> void:
 	await process_frame
 	print("forge_ember_smoke: PASS")
 	quit()
+
+func verify_platform_blast(target: Target) -> bool:
+	# A blast placed on a high platform should hit its surface, miss a jump
+	# clear of the ring, and never clip the player under the same platform.
+	var surface := Vector2(500, 420)
+	for sample: Vector2 in [Vector2(0, -28), Vector2(0, -58), Vector2(0, 1), Vector2(38, -28), Vector2(42, -28)]:
+		var ember := EMBER.new()
+		ember.target = target
+		ember.set_landing_on_surface(surface)
+		root.add_child(ember)
+		target.position = surface + sample
+		var prior := target.hits
+		ember.advance(EMBER.WARNING + EMBER.FLIGHT)
+		var expected := sample in [Vector2(0, -28), Vector2(38, -28)]
+		ember.queue_free()
+		if target.hits - prior != int(expected):
+			push_error("Blast and platform warning disagree at %s" % sample)
+			return false
+	return true
 
 
 func verify_cast_cancellation(target: Target) -> bool:

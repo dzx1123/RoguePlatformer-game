@@ -196,6 +196,8 @@ func _objective_text() -> String:
 func _draw() -> void:
 	super._draw()
 	var room := rooms[room_index]
+	if room.layout == &"furnace_bank":
+		preload("res://scripts/forge_platform_art.gd").draw_furnace_waiting_lane(self, MID.FURNACE_WAITING_LANE, platforms[0].position.y)
 	if room.has("chest"):
 		_draw_side_chest(room.chest)
 	if wave_delay >= 0 and _waves_pending():

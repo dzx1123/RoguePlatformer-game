@@ -2,6 +2,7 @@ extends Node2D
 
 ## Standalone second-chapter room prototype. It is intentionally not in Main's run route yet.
 const ROOM_SIZE := Vector2(1280.0, 720.0)
+const EMBER_SCRIPT := preload("res://scripts/forge_ember.gd")
 const PLATFORM_RECTS := [
 	Rect2(-40.0, 620.0, 420.0, 100.0),
 	Rect2(470.0, 620.0, 340.0, 100.0),
@@ -272,29 +273,34 @@ func _spawn_ember() -> void:
 			best_y = minf(best_y, surface.position.y)
 	if best_y == INF:
 		return
-	var ember := preload("res://scripts/forge_ember.gd").new()
-	ember.landing = Vector2(point.x, best_y - 12)
+	var ember := EMBER_SCRIPT.new()
+	ember.set_landing_on_surface(Vector2(point.x, best_y))
 	ember.target = player
 	ember.caster = caster
 	caster.begin_ember_cast(ember)
 	ember.origin = caster.get_ember_release_point()
+	_add_ember(ember)
+
+func _add_ember(ember: EMBER_SCRIPT) -> void:
 	embers.add_child(ember)
 
 func _attack_hit(origin: Vector2, facing: float) -> void:
 	if paused:
 		return
 	for enemy in living_enemies():
+		var health_before := enemy.get_current_health()
 		if enemy.receive_player_attack(origin, facing, player.get_attack_damage(), player.get_attack_reach(), player.get_attack_type(), player.get_weapon_id()):
 			player.confirm_attack_connected()
-			_spawn_impact_slash(enemy, facing, 1.0)
+			_spawn_impact_slash(enemy, facing, 1.0, health_before - enemy.get_current_health())
 
 func _skill_hit(origin: Vector2, facing: float, damage: int, reach: float) -> void:
 	if not paused:
 		for enemy in living_enemies():
+			var health_before := enemy.get_current_health()
 			if enemy.receive_player_weapon_skill(origin, facing, damage, reach, player.get_weapon_id(), player.get_skill_hit_index(), player.get_skill_hit_count()):
-				_spawn_impact_slash(enemy, facing, 1.25)
+				_spawn_impact_slash(enemy, facing, 1.25, health_before - enemy.get_current_health())
 
-func _spawn_impact_slash(enemy: RogueEnemy, facing: float, strength: float) -> void:
+func _spawn_impact_slash(enemy: RogueEnemy, facing: float, strength: float, _damage_dealt: int = 0) -> void:
 	var effect := preload("res://scripts/combat_vfx.gd").new()
 	add_child(effect)
 	effect.global_position = enemy.global_position + Vector2(0, -12)
